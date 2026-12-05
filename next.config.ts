@@ -83,6 +83,10 @@ const nextConfig: NextConfig = {
 
 export default withSentryConfig(nextConfig, {
   authToken: process.env.SENTRY_AUTH_TOKEN,
+  telemetry: false,
+  // Preserve direct Sentry reporting without adding a Vercel function.
+  // The current SDK also uses false to opt out of its managed Vercel route.
+  tunnelRoute: false,
   org: 'cyanautomation',
   project: 'matmetrics',
   release: sentryRelease ? { name: sentryRelease } : undefined,
