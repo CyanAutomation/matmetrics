@@ -57,7 +57,7 @@ test("keeps both Kaseki workflows on main and uses a normal PR publish mode", ()
 
 test("pins the Kaseki health action to a commit in upstream main history", () => {
   const action =
-    "CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@18aac6c87c76f58effee224b5f2f9105d93307f9";
+    "CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@14ed058aed944ac671bc9812c0cb1e7022248416";
 
   for (const workflow of [dryWorkflow, docsWorkflow]) {
     assert.ok(workflow.includes(action));
@@ -75,7 +75,7 @@ test("routes both Kaseki workflows through the shared API and poll helper", () =
 test("runs zizmor in CI and disables persisted checkout credentials", () => {
   assert.match(
     ciWorkflow,
-    /zizmorcore\/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd/,
+    /zizmorcore\/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1/,
   );
   assert.match(ciWorkflow, /advanced-security: false/);
   const checkoutCount = (ciWorkflow.match(/uses: actions\/checkout@/g) ?? [])
