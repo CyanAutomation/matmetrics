@@ -33,7 +33,12 @@ jobs:
           # Reproduce Sentry's Vercel-only route generation without production secrets.
           VERCEL: '1'
           VERCEL_ENV: production
-        run: npm run build
+        run: |
+          npm run build
+          if [ -d .next/server/app/sentry-tunnel ]; then
+            echo "::error::The Sentry tunnel adds a function beyond the Vercel Hobby limit."
+            exit 1
+          fi
 
   quality:
     runs-on: ubuntu-24.04
