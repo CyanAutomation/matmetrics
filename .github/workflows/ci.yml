@@ -28,7 +28,11 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Build
+      - name: Build with Vercel production flags
+        env:
+          # Reproduce Sentry's Vercel-only route generation without production secrets.
+          VERCEL: '1'
+          VERCEL_ENV: production
         run: npm run build
 
   quality:

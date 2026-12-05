@@ -83,6 +83,7 @@ const nextConfig: NextConfig = {
 
 export default withSentryConfig(nextConfig, {
   authToken: process.env.SENTRY_AUTH_TOKEN,
+  telemetry: false,
   org: 'cyanautomation',
   project: 'matmetrics',
   release: sentryRelease ? { name: sentryRelease } : undefined,
