@@ -140,3 +140,41 @@ verified.
 
 See [`../../docs/better-auth-passkey-migration.md`](../../docs/better-auth-passkey-migration.md)
 for the deployment and post-deploy checklist.
+
+## Browser passkey continuity fixture
+
+The browser fixture exercises the checked-in MatMetrics sign-in UI, same-origin
+`/api/auth/*` rewrite, and Auth Worker handlers with Chromium's virtual
+WebAuthn authenticator. It uses the configured RP ID
+`matmetrics-teal.vercel.app` and browser origin
+`https://matmetrics-teal.vercel.app`. Playwright intercepts every browser
+request and fulfills that exact origin from a temporary local Next.js build;
+all other browser hosts are blocked, and Chromium DNS resolution is disabled.
+Playwright only routes the original request in an HTTP redirect chain, so the
+fixture checks that each Worker document redirect stays on the configured
+origin and adapts it to a same-origin meta refresh. The real Worker response
+still determines the redirect target. The Auth Worker runs locally against a
+fresh D1 database under a temporary directory.
+Its Resend SDK is replaced only in the test bundle by an in-memory fake inbox;
+the fixture blocks Worker fetches except to that local inbox.
+
+From a fresh checkout with Node 26 and npm 11, run:
+
+```bash
+npm ci
+npm --prefix workers/matmetrics-auth ci
+npx playwright install chromium
+npm run test:auth:browser
+```
+
+The same command runs in the `auth-worker` job in pull request CI. The test
+creates a synthetic account, verifies its email through the fake inbox, enrolls
+and reuses two passkeys across fresh browser contexts, completes password
+recovery, and checks session revocation and the host-only session cookie. A
+separate browser check confirms Chromium rejects a deliberately wrong RP ID.
+The runner suppresses server output and does not print passkey material,
+cookies, reset links, or tokens.
+
+This is an isolated compatibility baseline. It does not inspect production D1
+rows or credentials, use a production email service or secret, or prove
+hardware authenticator, deployed Cloudflare, or live Vercel behavior.
