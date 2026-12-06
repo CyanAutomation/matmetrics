@@ -1,9 +1,9 @@
 import { env } from 'cloudflare:workers';
 
 const workerFetch = globalThis.fetch.bind(globalThis);
-const fakeInboxUrl = env.MATMETRICS_TEST_INBOX_URL;
 
 globalThis.fetch = (input, init = {}) => {
+  const fakeInboxUrl = env.MATMETRICS_TEST_INBOX_URL;
   let requestUrl;
   let method;
   try {

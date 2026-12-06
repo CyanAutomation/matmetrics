@@ -107,32 +107,37 @@ function createFakeInbox() {
   const messages = [];
   let unexpectedRequests = 0;
   const server = createServer(async (request, response) => {
-    if (request.method !== 'POST' || request.url !== '/deliver') {
-      unexpectedRequests += 1;
-      response.writeHead(404).end();
-      return;
-    }
-
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    let payload;
     try {
-      payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (request.method !== 'POST' || request.url !== '/deliver') {
+        unexpectedRequests += 1;
+        response.writeHead(404).end();
+        return;
+      }
+
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      let payload;
+      try {
+        payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        response.writeHead(400).end();
+        return;
+      }
+      if (
+        typeof payload?.to !== 'string' ||
+        !payload.to.endsWith('@example.test') ||
+        typeof payload?.text !== 'string' ||
+        typeof payload?.subject !== 'string'
+      ) {
+        response.writeHead(400).end();
+        return;
+      }
+      messages.push({ to: payload.to, subject: payload.subject, text: payload.text });
+      response.writeHead(202).end();
     } catch {
-      response.writeHead(400).end();
-      return;
+      if (!response.headersSent && !response.destroyed) response.writeHead(500).end();
+      else response.destroy();
     }
-    if (
-      typeof payload?.to !== 'string' ||
-      !payload.to.endsWith('@example.test') ||
-      typeof payload?.text !== 'string' ||
-      typeof payload?.subject !== 'string'
-    ) {
-      response.writeHead(400).end();
-      return;
-    }
-    messages.push({ to: payload.to, subject: payload.subject, text: payload.text });
-    response.writeHead(202).end();
   });
 
   return {
@@ -311,13 +316,13 @@ export async function startAuthPasskeyFixture() {
       inbox,
       metrics,
       async stop() {
-        await Promise.all(processes.reverse().map((process) => process.stop()));
+        await Promise.all(processes.slice().reverse().map((process) => process.stop()));
         await new Promise((resolve) => inbox.server.close(resolve));
         await rm(tempDir, { recursive: true, force: true });
       },
     };
   } catch (error) {
-    await Promise.all(processes.reverse().map((process) => process.stop()));
+    await Promise.all(processes.slice().reverse().map((process) => process.stop()));
     await new Promise((resolve) => inbox.server.close(resolve));
     await rm(tempDir, { recursive: true, force: true });
     throw error;
