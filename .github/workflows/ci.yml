@@ -127,6 +127,10 @@ jobs:
       - name: Install auth Worker dependencies
         run: npm ci
         working-directory: workers/matmetrics-auth
+      - name: Install Chromium for the isolated passkey fixture
+        run: npx playwright install --with-deps chromium
+      - name: Verify MatMetrics passkey continuity in Chromium
+        run: npm run test:auth:browser
       - name: Run auth Worker integration tests
         run: npm test
         working-directory: workers/matmetrics-auth
