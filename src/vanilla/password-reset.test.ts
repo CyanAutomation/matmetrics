@@ -80,7 +80,9 @@ test('submit availability matches password length boundaries and exposes the req
   assert.ok(hintId);
   assert.match(host.querySelector(`#${hintId}`)!.textContent!, /8.*128/);
   assert.equal(button.disabled, true, 'initial HTML starts disabled');
+  assert.ok([...inputs].every(input => input.disabled), 'server-rendered inputs wait for their controller');
   const controller = mountPasswordReset(host, props);
+  assert.ok([...inputs].every(input => !input.disabled), 'the controller enables both fields after binding');
   for (const [length, disabled] of [[0, true], [7, true], [8, false], [128, false], [129, true]] as const) {
     for (const input of inputs) {
       input.value = 'a'.repeat(length);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
+import { createBrowserRouteLifecycle } from './support/browser-route-lifecycle.mjs';
 import {
   APP_ORIGIN,
   RP_ID,
@@ -12,6 +13,7 @@ import {
 
 let fixture;
 let browser;
+const closeSessions = new Set();
 
 before(async () => {
   fixture = await startAuthPasskeyFixture();
@@ -26,12 +28,23 @@ before(async () => {
 });
 
 after(async () => {
-  await browser?.close();
-  await fixture?.stop();
+  try {
+    await Promise.all([...closeSessions].map(close => close()));
+    assert.deepEqual(fixture?.metrics.localProxyFailures ?? [], [], 'live browser requests reached the local fixture');
+  } finally {
+    try { await browser?.close(); }
+    finally { await fixture?.stop(); }
+  }
 });
 
 async function createBrowserSession(credentials = []) {
   const context = await browser.newContext({ serviceWorkers: 'block' });
+  const routes = createBrowserRouteLifecycle(context, fixture.metrics.localProxyFailures);
+  const close = async () => {
+    try { await routes.close(); }
+    finally { closeSessions.delete(close); }
+  };
+  closeSessions.add(close);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
@@ -49,7 +62,7 @@ async function createBrowserSession(credentials = []) {
     await cdp.send('WebAuthn.addCredential', { authenticatorId, credential });
   }
 
-  await context.route('**/*', async (route) => {
+  const handleRoute = async (route) => {
     const requestUrl = new URL(route.request().url());
     if (requestUrl.origin !== APP_ORIGIN) {
       fixture.metrics.unexpectedBrowserOrigins.push(requestUrl.origin);
@@ -58,18 +71,12 @@ async function createBrowserSession(credentials = []) {
     }
 
     const localUrl = `${fixture.frontendUrl}${requestUrl.pathname}${requestUrl.search}`;
-    let response;
-    try {
-      response = await route.fetch({
-        url: localUrl,
-        maxRedirects: 0,
-        headers: { ...route.request().headers(), 'accept-encoding': 'identity' },
-      });
-    } catch {
-      fixture.metrics.localProxyFailures.push(`${route.request().method()} ${requestUrl.pathname}`);
-      await route.abort('failed');
-      throw new Error('An exact-origin browser request could not reach the local fixture');
-    }
+    const response = await route.fetch({
+      url: localUrl,
+      maxRedirects: 0,
+      timeout: 10_000,
+      headers: { ...route.request().headers(), 'accept-encoding': 'identity' },
+    });
 
     if (requestUrl.pathname.startsWith('/api/auth/')) {
       const key = `${route.request().method()} ${requestUrl.pathname}`;
@@ -144,7 +151,8 @@ async function createBrowserSession(credentials = []) {
     }
 
     await route.fulfill({ response });
-  });
+  };
+  await context.route('**/*', (route) => routes.handle(route, handleRoute));
 
   page.on('websocket', (socket) => {
     const url = new URL(socket.url());
@@ -159,7 +167,7 @@ async function createBrowserSession(credentials = []) {
     fixture.metrics.failedNavigations.push(`${request.resourceType()} ${failedUrl.origin}${failedUrl.pathname}`);
   });
 
-  return { context, page, cdp, authenticatorId };
+  return { context, page, cdp, authenticatorId, close };
 }
 
 async function goToApp(page) {
@@ -301,7 +309,7 @@ test('preserves the account and both passkeys through verified-email recovery', 
     authenticatorId: setup.authenticatorId,
   })).credentials[0];
   assert.ok(primaryCredential?.credentialId, 'first passkey was created by the Chromium virtual authenticator');
-  await setup.context.close();
+  await setup.close();
 
   const previousSession = await createBrowserSession([primaryCredential]);
   await goToApp(previousSession.page);
@@ -373,7 +381,7 @@ test('preserves the account and both passkeys through verified-email recovery', 
   })).credentials.find((credential) => credential.credentialId === primaryCredential.credentialId);
   assert.ok(primaryCredential?.credentialId, 'the original credential remains present after recovery');
   await signOutAndAssertInvalidated(afterRecoveryPasskey.page);
-  await afterRecoveryPasskey.context.close();
+  await afterRecoveryPasskey.close();
 
   const secondEnrollment = await createBrowserSession();
   await goToApp(secondEnrollment.page);
@@ -406,9 +414,9 @@ test('preserves the account and both passkeys through verified-email recovery', 
   assert.notEqual(secondCredential.credentialId, primaryCredential.credentialId, 'the second authenticator created a distinct passkey');
   await methodsAfterRecovery.getByRole('button', { name: 'Close' }).click();
   await signOutAndAssertInvalidated(secondEnrollment.page);
-  await recovery.context.close();
-  await previousSession.context.close();
-  await secondEnrollment.context.close();
+  await recovery.close();
+  await previousSession.close();
+  await secondEnrollment.close();
 
   for (const credential of [primaryCredential, secondCredential]) {
     const independentSession = await createBrowserSession([credential]);
@@ -416,7 +424,7 @@ test('preserves the account and both passkeys through verified-email recovery', 
     const signedInSession = await passkeySignIn(independentSession.page);
     assertSameAccount(signedInSession, accountId, 'each credential independently signs into the same account');
     await signOutAndAssertInvalidated(independentSession.page);
-    await independentSession.context.close();
+    await independentSession.close();
   }
 
   const registrationStatuses = fixture.metrics.authStatuses.get('POST /api/auth/passkey/verify-registration') ?? [];
@@ -456,5 +464,5 @@ test('Chromium rejects a deliberately wrong RP ID at the configured HTTPS origin
     }
   }, WRONG_RP_ID);
   assert.equal(result, 'SecurityError', 'real Chromium WebAuthn rejects a mismatched RP ID');
-  await session.context.close();
+  await session.close();
 });
