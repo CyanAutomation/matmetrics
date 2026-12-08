@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
+import { createBrowserRouteLifecycle } from './support/browser-route-lifecycle.mjs';
 import {
   APP_ORIGIN,
   RP_ID,
@@ -38,16 +39,10 @@ after(async () => {
 
 async function createBrowserSession(credentials = []) {
   const context = await browser.newContext({ serviceWorkers: 'block' });
-  let closing = false;
-  const inFlight = new Set();
+  const routes = createBrowserRouteLifecycle(context, fixture.metrics.localProxyFailures);
   const close = async () => {
-    closing = true;
-    try {
-      await context.close();
-      await Promise.all([...inFlight]);
-    } finally {
-      closeSessions.delete(close);
-    }
+    try { await routes.close(); }
+    finally { closeSessions.delete(close); }
   };
   closeSessions.add(close);
   const page = await context.newPage();
@@ -157,16 +152,7 @@ async function createBrowserSession(credentials = []) {
 
     await route.fulfill({ response });
   };
-  await context.route('**/*', (route) => {
-    const task = handleRoute(route).catch(async () => {
-      if (closing) return;
-      const request = route.request();
-      fixture.metrics.localProxyFailures.push(`${request.method()} ${new URL(request.url()).pathname}`);
-      await route.abort('failed').catch(() => {});
-    });
-    inFlight.add(task);
-    return task.finally(() => { inFlight.delete(task); });
-  });
+  await context.route('**/*', (route) => routes.handle(route, handleRoute));
 
   page.on('websocket', (socket) => {
     const url = new URL(socket.url());
