@@ -21,7 +21,7 @@ function field(id: string, label: string): TextFieldProps {
 export function passwordResetHtml(props: PasswordResetProps): string {
   if (!props.configured) return noticeHtml({ title: 'Password reset is unavailable', message: 'Authentication is not configured in this deployment.', tone: 'warning' });
   if (!props.token || props.hasError) return `${noticeHtml({ title: 'This password link is invalid or expired', message: 'Request a new password link from the sign-in screen.', tone: 'error' })}<a class="password-reset__link" href="/">Return to sign in</a>`;
-  return `<form class="password-reset__form"><div data-reset-error></div><div data-reset-password>${textFieldHtml({ ...field('new-password', 'New password'), hint: PASSWORD_HINT })}</div><div data-reset-confirmation>${textFieldHtml({ ...field('confirm-password', 'Confirm password'), hint: 'Use at least 8 characters.' })}</div><button class="password-reset__submit" type="submit" disabled>Update password</button></form>`;
+  return `<form class="password-reset__form"><div data-reset-error></div><div data-reset-password>${textFieldHtml({ ...field('new-password', 'New password'), disabled: true, hint: PASSWORD_HINT })}</div><div data-reset-confirmation>${textFieldHtml({ ...field('confirm-password', 'Confirm password'), disabled: true, hint: 'Use at least 8 characters.' })}</div><button class="password-reset__submit" type="submit" disabled>Update password</button></form>`;
 }
 
 export function mountPasswordReset(host: HTMLElement, initial: PasswordResetProps): ComponentController<PasswordResetProps> {
