@@ -12,6 +12,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Remove when openapi-typescript supports the next root TypeScript major.
+    # Keep independent Worker updates and TypeScript security updates enabled.
+    ignore:
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
     groups:
       root-npm:
         patterns:
