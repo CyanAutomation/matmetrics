@@ -12,7 +12,7 @@
     "@vercel/cli-config": {
       "zod": "4.6.6"
     },
-    "jose": "6.3.0"
+    "jose": "6.3.1"
   },
   "scripts": {
     "dev": "next dev --turbopack -p 9002",
@@ -69,7 +69,7 @@
     "@vercel/functions": "^3.12.2",
     "better-auth": "1.7.30",
     "class-variance-authority": "^0.7.1",
-    "jose": "6.3.0",
+    "jose": "6.3.1",
     "lucide-react": "^1.89.0",
     "next": "^16.5.1",
     "next-themes": "^0.4.4",
@@ -91,7 +91,7 @@
     "eslint": "^10.16.0",
     "eslint-config-next": "^16.5.1",
     "eslint-plugin-unused-imports": "^4.4.1",
-    "fallow": "^3.54.0",
+    "fallow": "^3.55.0",
     "jiti": "^2.7.0",
     "jsdom": "^31.0.1",
     "openapi-typescript": "^7.13.0",
