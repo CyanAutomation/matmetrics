@@ -57,7 +57,7 @@ test("keeps both Kaseki workflows on main and uses a normal PR publish mode", ()
 
 test("pins the Kaseki health action to a commit in upstream main history", () => {
   const action =
-    "CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@3ee28e184f5f8ab119a269156a620be244f1e4d3";
+    "CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@7973f881cbeb33f19bbada19de79cbb7c3f35907";
 
   for (const workflow of [dryWorkflow, docsWorkflow]) {
     assert.ok(workflow.includes(action));
