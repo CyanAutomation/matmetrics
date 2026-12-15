@@ -1,13 +1,10 @@
-import { isPasskeyRehearsalEnabled, rehearsalOrigin, rehearsalPrefix } from '@/lib/passkey-rehearsal.server';
+import { isPasskeyRehearsalEnabled, rehearsalOrigin, rehearsalPrefix, rehearsalQuietHeaders } from '@/lib/passkey-rehearsal.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const headers = {
-  'cache-control': 'no-store',
-  'referrer-policy': 'no-referrer',
-  'x-content-type-options': 'nosniff',
-  'x-robots-tag': 'noindex, nofollow',
+  ...rehearsalQuietHeaders,
   'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 };
 

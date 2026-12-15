@@ -129,3 +129,103 @@ test('the Next route entry points are closed by default', async () => {
     if (disabled !== undefined) process.env.MATPORT_REHEARSAL_ENABLED = disabled;
   }
 });
+
+const credential = { id: 'Y3JlZA', rawId: 'Y3JlZA', type: 'public-key' };
+const registration = {
+  ...credential,
+  authenticatorAttachment: 'platform',
+  response: {
+    clientDataJSON: 'e30',
+    attestationObject: 'oA',
+    authenticatorData: 'AA',
+    publicKey: 'AQ',
+    publicKeyAlgorithm: -7,
+    transports: ['internal', 'hybrid'],
+  },
+};
+const authentication = {
+  ...credential,
+  response: { clientDataJSON: 'e30', authenticatorData: 'AA', signature: 'AQ', userHandle: null },
+};
+
+function verifyRequest(phase: string, operation: string, response: unknown) {
+  return request(phase + '/passkey/verify-' + operation, {
+    method: 'POST',
+    headers: { origin: rehearsalOrigin, 'content-type': 'application/json' },
+    body: JSON.stringify({ response }),
+  });
+}
+
+test('forwards browser-shaped registration and authentication to their dedicated Workers', async () => {
+  for (const [phase, operation, payload] of [
+    ['matmetrics', 'registration', registration],
+    ['matport', 'authentication', authentication],
+    ['matport', 'authentication', { ...authentication, response: {
+      clientDataJSON: 'e30', authenticatorData: 'AA', signature: 'AQ',
+    } }],
+  ] as const) {
+    let calls = 0;
+    const response = await proxyPasskeyRehearsal(verifyRequest(phase, operation, payload), env, async (url, init) => {
+      calls++;
+      assert.equal(String(url), 'https://' + phase + '-auth-rehearsal.fixture.workers.dev/api/auth/passkey/verify-' + operation);
+      assert.deepEqual(JSON.parse(String(init?.body)), { response: payload });
+      return Response.json({});
+    }, now);
+    assert.equal(response.status, 200);
+    assert.equal(calls, 1);
+  }
+});
+
+test('rejects unexpected fields, wrong types and mismatched ceremonies without forwarding', async () => {
+  const cases = [
+    ['registration', { ...registration, unexpected: true }],
+    ['registration', { ...registration, response: { ...registration.response, transports: ['internal', ['usb']] } }],
+    ['registration', { ...registration, response: { ...registration.response, publicKeyAlgorithm: '-7' } }],
+    ['authentication', { ...authentication, response: { ...authentication.response, signature: { value: 'AQ' } } }],
+    ['authentication', { ...authentication, response: { ...authentication.response, unexpected: true } }],
+    ['authentication', { ...authentication, rawId: 'not a credential id' }],
+    ['authentication', registration],
+    ['registration', authentication],
+  ] as const;
+  let calls = 0;
+  const fake: typeof fetch = async () => {
+    calls++;
+    return Response.json({});
+  };
+  for (const [operation, payload] of cases) {
+    const res = await proxyPasskeyRehearsal(verifyRequest('matmetrics', operation, payload), env, fake, now);
+    assert.equal(res.status, 400);
+  }
+  assert.equal(calls, 0);
+});
+
+test('compares cookie expiry and the rehearsal window against the same injected clock', async () => {
+  const clock = Date.UTC(2000, 0, 1, 0, 0);
+  const timed = { ...env, MATPORT_REHEARSAL_EXPIRES_AT: '2000-01-01T00:20:00Z' };
+  for (const [expiry, age] of [[clock - 1000, 0], [clock, 0], [clock + 1_800_000, 1200]]) {
+    const fake: typeof fetch = async () => Response.json({}, { headers: {
+      'set-cookie': 'better-auth.session_token=TEST; Expires=' + new Date(expiry).toUTCString(),
+    } });
+    const res = await proxyPasskeyRehearsal(request(), timed, fake, clock);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('set-cookie') ?? '', new RegExp('Max-Age=' + age + '$'));
+  }
+});
+
+test('serves the rehearsal client with the shared privacy headers', async () => {
+  const { GET } = await import('../app/api/internal/passkey-rehearsal/client/route.ts');
+  const prior = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, env, { MATPORT_REHEARSAL_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString() });
+    const res = GET(new Request(rehearsalOrigin + '/api/internal/passkey-rehearsal/client'));
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+  } finally {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

@@ -20,7 +20,7 @@ const enrolment = new Set([
 ]);
 const upstreamCookieName = /^(?:__Secure-)?better-auth\.(?:session_token|session_data|dont_remember|better-auth-passkey)$/;
 const maxBytes = 48 * 1024;
-const quietHeaders = {
+export const rehearsalQuietHeaders = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
@@ -53,7 +53,7 @@ export function isPasskeyRehearsalEnabled(env: Environment = process.env) {
 }
 
 function reject(status = 404): Response {
-  return new Response(null, { status, headers: quietHeaders });
+  return new Response(null, { status, headers: rehearsalQuietHeaders });
 }
 
 function matchesToken(header: string | null, token: string): boolean {
@@ -82,7 +82,7 @@ function authCookies(input: string, phase: Phase) {
   return [...cookies].map(([name, value]) => `${name}=${value}`).join('; ');
 }
 
-function responseCookie(cookie: string, phase: Phase, lifetime: number) {
+function responseCookie(cookie: string, phase: Phase, lifetime: number, now: number) {
   const [entry, ...attrs] = cookie.split(';');
   const index = entry.indexOf('=');
   if (index < 1) return null;
@@ -92,10 +92,44 @@ function responseCookie(cookie: string, phase: Phase, lifetime: number) {
   const maxAge = attrs.map((attribute) => /^\s*max-age=(-?\d+)\s*$/i.exec(attribute)?.[1]).find((age) => age !== undefined);
   const expired = attrs.some((attribute) => {
     const date = /^\s*expires=(.*)$/i.exec(attribute)?.[1];
-    return date !== undefined && Date.parse(date) <= Date.now();
+    return date !== undefined && Date.parse(date) <= now;
   });
   const boundedAge = !value || expired ? 0 : Math.max(0, Math.min(lifetime, maxAge === undefined ? lifetime : Number(maxAge)));
   return `${cookiePrefix(phase)}${name}=${value}; Path=${rehearsalPrefix}/${phase}; Secure; HttpOnly; SameSite=Strict; Max-Age=${boundedAge}`;
+}
+
+function onlyKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).every((key) => keys.includes(key));
+}
+
+function base64url(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value);
+}
+
+function isCredentialResponse(value: unknown, register: boolean): boolean {
+  // The rehearsal client omits extension results. The Worker still performs
+  // the cryptographic, challenge, origin and RP checks.
+  if (!onlyKeys(value, ['id', 'rawId', 'type', 'authenticatorAttachment', 'response']) ||
+      !base64url(value.id) || !base64url(value.rawId) || value.type !== 'public-key' ||
+      (value.authenticatorAttachment != null &&
+        value.authenticatorAttachment !== 'platform' && value.authenticatorAttachment !== 'cross-platform')) {
+    return false;
+  }
+  const response = value.response;
+  if (register) {
+    return onlyKeys(response, ['clientDataJSON', 'attestationObject', 'authenticatorData', 'publicKey', 'publicKeyAlgorithm', 'transports']) &&
+      base64url(response.clientDataJSON) && base64url(response.attestationObject) &&
+      (response.authenticatorData === undefined || base64url(response.authenticatorData)) &&
+      (response.publicKey === undefined || base64url(response.publicKey)) &&
+      (response.publicKeyAlgorithm === undefined || Number.isSafeInteger(response.publicKeyAlgorithm)) &&
+      (response.transports === undefined ||
+        (Array.isArray(response.transports) && response.transports.length <= 16 &&
+          response.transports.every((item: unknown) => typeof item === 'string' && /^[a-z0-9-]{1,32}$/.test(item))));
+  }
+  return onlyKeys(response, ['clientDataJSON', 'authenticatorData', 'signature', 'userHandle']) &&
+    base64url(response.clientDataJSON) && base64url(response.authenticatorData) && base64url(response.signature) &&
+    (response.userHandle == null || base64url(response.userHandle));
 }
 
 async function readBounded(stream: ReadableStream<Uint8Array> | null) {
@@ -174,7 +208,8 @@ export async function proxyPasskeyRehearsal(
         body = JSON.stringify({ email: rehearsalEmail, password: data.password, rememberMe: false });
       } else {
         if (operation === 'sign-out') body = '{}';
-        else if (!data.response || typeof data.response !== 'object' || Array.isArray(data.response)) return reject(400);
+        else if (!onlyKeys(data, ['response']) ||
+          !isCredentialResponse(data.response, operation === 'passkey/verify-registration')) return reject(400);
         else body = JSON.stringify({ response: data.response });
       }
       headers.set('content-type', 'application/json');
@@ -193,10 +228,10 @@ export async function proxyPasskeyRehearsal(
     const bytes = await readBounded(upstream.body);
     if (!bytes) return reject(502);
     const data = JSON.parse(new TextDecoder().decode(bytes));
-    const responseHeaders = new Headers(quietHeaders);
+    const responseHeaders = new Headers(rehearsalQuietHeaders);
     const lifetime = Math.max(0, Math.floor((settings.expires - now) / 1000));
     for (const cookie of upstream.headers.getSetCookie()) {
-      const mapped = responseCookie(cookie, phase, lifetime);
+      const mapped = responseCookie(cookie, phase, lifetime, now);
       if (mapped) responseHeaders.append('set-cookie', mapped);
     }
 

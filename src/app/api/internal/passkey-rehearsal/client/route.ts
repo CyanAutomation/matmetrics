@@ -1,4 +1,4 @@
-import { isPasskeyRehearsalEnabled, rehearsalEmail, rehearsalOrigin, rehearsalPrefix } from '@/lib/passkey-rehearsal.server';
+import { isPasskeyRehearsalEnabled, rehearsalEmail, rehearsalOrigin, rehearsalPrefix, rehearsalQuietHeaders } from '@/lib/passkey-rehearsal.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -108,9 +108,8 @@ const script = `
 `;
 
 export function GET(request: Request) {
-  const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
   if (!isPasskeyRehearsalEnabled() || new URL(request.url).origin !== rehearsalOrigin) {
-    return new Response(null, { status: 404, headers });
+    return new Response(null, { status: 404, headers: rehearsalQuietHeaders });
   }
-  return new Response(script, { headers: { ...headers, 'content-type': 'text/javascript; charset=utf-8' } });
+  return new Response(script, { headers: { ...rehearsalQuietHeaders, 'content-type': 'text/javascript; charset=utf-8' } });
 }
