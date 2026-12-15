@@ -4,7 +4,10 @@ This PR is preparation only. It must not be activated without a separate
 operator window. The route is disabled by default and its direct entry point
 is `https://matmetrics-teal.vercel.app/api/internal/passkey-rehearsal`. Both
 phases use that exact origin and the RP ID `matmetrics-teal.vercel.app`.
-The production `/api/auth/*` rewrite and its backend are unchanged.
+The production `/api/auth/*` rewrite and its backend are unchanged. The page,
+client script and API are dispatched through the existing `/api/[...path]`
+Node function. Do not add standalone rehearsal `route.ts` files: the original
+three entries exceeded the Vercel Hobby function limit.
 
 ## Before activation
 

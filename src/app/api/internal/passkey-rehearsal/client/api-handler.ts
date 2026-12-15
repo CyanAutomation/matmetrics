@@ -1,8 +1,5 @@
 import { isPasskeyRehearsalEnabled, rehearsalEmail, rehearsalOrigin, rehearsalPrefix, rehearsalQuietHeaders } from '@/lib/passkey-rehearsal.server';
 
-export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
 const script = `
 (() => {
   const result = document.querySelector('#result');
@@ -107,7 +104,7 @@ const script = `
 })();
 `;
 
-export function GET(request: Request) {
+export function serveClient(request: Request) {
   if (!isPasskeyRehearsalEnabled() || new URL(request.url).origin !== rehearsalOrigin) {
     return new Response(null, { status: 404, headers: rehearsalQuietHeaders });
   }
