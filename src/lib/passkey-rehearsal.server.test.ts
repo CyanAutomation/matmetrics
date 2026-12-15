@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
-import { GET, HEAD, POST, PUT } from '@/app/api/[...path]/route';
+import { GET, HEAD, POST, PUT } from '../app/api/[...path]/route';
 import { proxyPasskeyRehearsal, rehearsalOrigin } from './passkey-rehearsal.server.ts';
 
 const now = Date.UTC(2026, 11, 15, 19);
@@ -12,6 +12,7 @@ const env = {
   MATPORT_REHEARSAL_EXPIRES_AT: '2026-12-15T19:20:00Z',
   MATPORT_REHEARSAL_OPERATOR_TOKEN: token,
   MATPORT_REHEARSAL_WORKERS_DOMAIN: 'fixture.workers.dev',
+  MATPORT_REHEARSAL_ACCOUNT_ID: 'synthetic-user',
   MATPORT_REHEARSAL_ACCESS_CLIENT_ID: 'synthetic-access-id',
   MATPORT_REHEARSAL_ACCESS_CLIENT_SECRET: 'synthetic-access-secret',
 };
@@ -102,11 +103,61 @@ test('proxies to MatMetrics separately and only returns the synthetic account ID
     assert.equal(new Headers(init?.headers).get('cookie'), 'better-auth.better-auth-passkey=CHALLENGE');
     return Response.json({
       user: { email: 'passkey-rehearsal@example.test', id: 'synthetic-user' },
-      session: { token: 'fixture-session-token' },
+      session: { userId: 'synthetic-user', token: 'fixture-session-token' },
     });
   }, now);
   assert.deepEqual(await response.json(), { accountId: 'synthetic-user' });
   assert.equal((await proxyPasskeyRehearsal(request('matport/passkey/generate-register-options'), env, uncalled, now)).status, 404);
+});
+
+test('rejects authenticated sessions for a different account or mismatched session user', async () => {
+  for (const data of [
+    {
+      user: { email: 'another-user@example.test', id: 'synthetic-user' },
+      session: { userId: 'synthetic-user' },
+    },
+    {
+      user: { email: 'passkey-rehearsal@example.test', id: 'another-user' },
+      session: { userId: 'another-user' },
+    },
+    {
+      user: { email: 'passkey-rehearsal@example.test', id: 'synthetic-user' },
+      session: { userId: 'another-user' },
+    },
+  ]) {
+    const response = await proxyPasskeyRehearsal(request('matport/get-session'), env, async () => Response.json(data), now);
+    assert.equal(response.status, 403);
+    assert.equal(await response.text(), '');
+  }
+});
+
+test('reports an unauthenticated session without exposing an account ID', async () => {
+  const response = await proxyPasskeyRehearsal(request('matmetrics/get-session'), env, async () => Response.json({ session: null, user: null }), now);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { accountId: null });
+});
+
+test('keeps the existing normal /api/auth rewrite unchanged', async () => {
+  const prior = process.env.CLOUDFLARE_AUTH_WORKER_URL;
+  try {
+    process.env.CLOUDFLARE_AUTH_WORKER_URL = 'https://matmetrics-auth.example.workers.dev/';
+    const { default: config } = await import('../../next.config.ts');
+    if (typeof config.rewrites !== 'function') throw new Error('The normal auth rewrite is missing');
+    const rewrites = await config.rewrites();
+    if (Array.isArray(rewrites)) throw new Error('Expected the configured rewrite phases');
+    assert.deepEqual(rewrites.beforeFiles, [{
+      source: '/api/auth/:path*',
+      destination: 'https://matmetrics-auth.example.workers.dev/api/auth/:path*',
+    }]);
+    assert.deepEqual(rewrites.afterFiles, []);
+    assert.deepEqual(rewrites.fallback, []);
+
+    const normalAuthRequest = new Request(`${rehearsalOrigin}/api/auth/get-session`);
+    assert.equal((await proxyPasskeyRehearsal(normalAuthRequest, env, uncalled, now)).status, 404);
+  } finally {
+    if (prior === undefined) delete process.env.CLOUDFLARE_AUTH_WORKER_URL;
+    else process.env.CLOUDFLARE_AUTH_WORKER_URL = prior;
+  }
 });
 
 test('password sign-in is restricted to the synthetic address before the Worker call', async () => {
@@ -118,14 +169,14 @@ test('password sign-in is restricted to the synthetic address before the Worker 
   assert.equal((await proxyPasskeyRehearsal(signIn, env, uncalled, now)).status, 400);
 });
 
-test('the Next route entry points are closed by default', async () => {
+test('the shared API handler keeps the rehearsal closed by default', async () => {
   const disabled = process.env.MATPORT_REHEARSAL_ENABLED;
   try {
     delete process.env.MATPORT_REHEARSAL_ENABLED;
     for (const suffix of ['', '/client', '/matport/get-session']) {
-      const res = await GET(new NextRequest(rehearsalOrigin + '/api/internal/passkey-rehearsal' + suffix));
-      assert.equal(res.status, 404);
-      assert.equal(res.headers.get('cache-control'), 'no-store');
+      const response = await GET(new NextRequest(rehearsalOrigin + '/api/internal/passkey-rehearsal' + suffix));
+      assert.equal(response.status, 404);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
     }
   } finally {
     if (disabled !== undefined) process.env.MATPORT_REHEARSAL_ENABLED = disabled;
@@ -249,7 +300,6 @@ test('the shared API handler serves only the rehearsal page, script and allowed 
     }
   }
 });
-
 
 test('rehearsal does not add a separately deployed Next API route', () => {
   const handlers = readdirSync(new URL('../app/api/', import.meta.url), { recursive: true, encoding: 'utf8' })
