@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import test from 'node:test';
+import { NextRequest } from 'next/server';
+import { GET, HEAD, POST, PUT } from '@/app/api/[...path]/route';
 import { proxyPasskeyRehearsal, rehearsalOrigin } from './passkey-rehearsal.server.ts';
 
 const now = Date.UTC(2026, 11, 15, 19);
@@ -116,15 +119,14 @@ test('password sign-in is restricted to the synthetic address before the Worker 
 });
 
 test('the Next route entry points are closed by default', async () => {
-  const { GET: page } = await import('../app/api/internal/passkey-rehearsal/route.ts');
-  const { GET: client } = await import('../app/api/internal/passkey-rehearsal/client/route.ts');
-  const { GET: proxy } = await import('../app/api/internal/passkey-rehearsal/[phase]/[...operation]/route.ts');
   const disabled = process.env.MATPORT_REHEARSAL_ENABLED;
   try {
     delete process.env.MATPORT_REHEARSAL_ENABLED;
-    assert.equal(page(new Request(`${rehearsalOrigin}/api/internal/passkey-rehearsal`)).status, 404);
-    assert.equal(client(new Request(`${rehearsalOrigin}/api/internal/passkey-rehearsal/client`)).status, 404);
-    assert.equal((await proxy(request())).status, 404);
+    for (const suffix of ['', '/client', '/matport/get-session']) {
+      const res = await GET(new NextRequest(rehearsalOrigin + '/api/internal/passkey-rehearsal' + suffix));
+      assert.equal(res.status, 404);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+    }
   } finally {
     if (disabled !== undefined) process.env.MATPORT_REHEARSAL_ENABLED = disabled;
   }
@@ -212,20 +214,46 @@ test('compares cookie expiry and the rehearsal window against the same injected 
   }
 });
 
-test('serves the rehearsal client with the shared privacy headers', async () => {
-  const { GET } = await import('../app/api/internal/passkey-rehearsal/client/route.ts');
+test('the shared API handler serves only the rehearsal page, script and allowed authenticated requests', async (t) => {
   const prior = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   try {
     Object.assign(process.env, env, { MATPORT_REHEARSAL_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString() });
-    const res = GET(new Request(rehearsalOrigin + '/api/internal/passkey-rehearsal/client'));
+    const prefix = rehearsalOrigin + '/api/internal/passkey-rehearsal';
+    const page = await GET(new NextRequest(prefix));
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-security-policy') ?? '', /script-src 'self'/);
+    assert.match(await page.text(), /passkey-rehearsal\/client/);
+    const res = await GET(new NextRequest(prefix + '/client'));
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
     assert.equal(res.headers.get('cache-control'), 'no-store');
+    const head = await HEAD(new NextRequest(prefix + '/client', { method: 'HEAD' }));
+    assert.equal(head.status, 200);
+    assert.equal(head.body, null);
+
+    const send = t.mock.method(globalThis, 'fetch', async (_input: RequestInfo | URL) => Response.json({}));
+    assert.equal((await GET(new NextRequest(prefix + '/matport/get-session'))).status, 404);
+    assert.equal((await POST(new NextRequest(prefix, { method: 'POST' }))).status, 404);
+    assert.equal((await PUT(new NextRequest(prefix + '/matport/get-session', { method: 'PUT' }))).status, 404);
+    assert.equal((await GET(new NextRequest(prefix + '/matport/not-an-operation'))).status, 404);
+    assert.equal(send.mock.callCount(), 0);
+    const allowed = await GET(new NextRequest(request('matport/get-session')));
+    assert.equal(allowed.status, 200);
+    assert.equal(send.mock.callCount(), 1);
+    assert.equal(String(send.mock.calls[0].arguments[0]), 'https://matport-auth-rehearsal.fixture.workers.dev/api/auth/get-session');
   } finally {
     for (const [key, value] of Object.entries(prior)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
   }
+});
+
+
+test('rehearsal does not add a separately deployed Next API route', () => {
+  const handlers = readdirSync(new URL('../app/api/', import.meta.url), { recursive: true, encoding: 'utf8' })
+    .map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => /(?:^|\/)route\.[cm]?[jt]sx?$/.test(file));
+  assert.deepEqual(handlers, ['[...path]/route.ts'], 'register API handlers with the shared dispatcher');
 });
