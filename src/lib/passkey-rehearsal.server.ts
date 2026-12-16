@@ -34,6 +34,7 @@ function config(env: Environment, now: number) {
   const expires = Date.parse(env.MATPORT_REHEARSAL_EXPIRES_AT ?? '');
   const token = env.MATPORT_REHEARSAL_OPERATOR_TOKEN ?? '';
   const domain = env.MATPORT_REHEARSAL_WORKERS_DOMAIN ?? '';
+  const accountId = env.MATPORT_REHEARSAL_ACCOUNT_ID ?? '';
   const clientId = env.MATPORT_REHEARSAL_ACCESS_CLIENT_ID;
   const clientSecret = env.MATPORT_REHEARSAL_ACCESS_CLIENT_SECRET;
 
@@ -42,10 +43,11 @@ function config(env: Environment, now: number) {
     !Number.isFinite(expires) || expires <= now || expires - now > 30 * 60_000 ||
     !/^[A-Za-z0-9_-]{43,128}$/.test(token) ||
     !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(domain) ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(accountId) ||
     !clientId || !clientSecret
   ) return null;
 
-  return { expires, token, domain, clientId, clientSecret };
+  return { expires, token, domain, accountId, clientId, clientSecret };
 }
 
 export function isPasskeyRehearsalEnabled(env: Environment = process.env) {
@@ -238,10 +240,28 @@ export async function proxyPasskeyRehearsal(
     if (!upstream.ok) return Response.json({ message: 'Rehearsal authentication did not complete.' }, { status: upstream.status, headers: responseHeaders });
     // Send WebAuthn public options as-is. Other endpoints expose no tokens,
     // application data, or session material to the rehearsal UI.
-    const result = operation.includes('/generate-') ? data
-      : operation === 'get-session'
-        ? { accountId: data?.user?.email === rehearsalEmail && typeof data.user.id === 'string' ? data.user.id : null }
-        : { ok: true };
+    let result: unknown;
+    if (operation.includes('/generate-')) {
+      result = data;
+    } else if (operation === 'get-session') {
+      const user = data?.user;
+      const session = data?.session;
+      if (user == null && session == null) {
+        result = { accountId: null };
+      } else if (
+        user?.email !== rehearsalEmail ||
+        typeof user.id !== 'string' ||
+        user.id !== settings.accountId ||
+        typeof session?.userId !== 'string' ||
+        session.userId !== user.id
+      ) {
+        return reject(403);
+      } else {
+        result = { accountId: settings.accountId };
+      }
+    } else {
+      result = { ok: true };
+    }
     return Response.json(result, { headers: responseHeaders });
   } catch {
     return reject(502);
