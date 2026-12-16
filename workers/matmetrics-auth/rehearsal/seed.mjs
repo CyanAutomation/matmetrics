@@ -114,7 +114,13 @@ function remoteQuery(sql) {
   ], {
     cwd: workerDirectory,
     encoding: 'utf8',
-    env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
+    env: {
+      HOME: process.env.HOME,
+      PATH: process.env.PATH,
+      CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
+      CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+      WRANGLER_SEND_METRICS: 'false',
+    },
     maxBuffer: 1024 * 1024,
   });
   if (result.error || result.status !== 0) throw new Error('Remote D1 status query failed; Wrangler output was suppressed');
