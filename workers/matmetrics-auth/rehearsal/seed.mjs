@@ -7,6 +7,10 @@ export const REHEARSAL_ORIGIN = 'https://matmetrics-teal.vercel.app';
 const databaseName = 'matmetrics-auth-rehearsal';
 const workerDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+const emptyUserCountSql = 'SELECT count(*) AS total, 0 AS verified FROM user';
+const verifiedUserCountSql = "SELECT count(*) AS total, COALESCE(SUM(CASE WHEN email = 'passkey-rehearsal@example.test' AND emailVerified = 1 THEN 1 ELSE 0 END), 0) AS verified FROM user";
+const approvedRemoteQueries = new Set([emptyUserCountSql, verifiedUserCountSql]);
+
 function validateOrigin(value) {
   let url;
   try {
@@ -47,7 +51,7 @@ export async function seedSyntheticUser({
   }
   if (typeof query !== 'function') throw new Error('A rehearsal D1 status query is required');
 
-  const before = countFrom(await query('SELECT count(*) AS total, 0 AS verified FROM user'));
+  const before = countFrom(await query(emptyUserCountSql));
   if (before.total !== 0) throw new Error('The MatMetrics rehearsal D1 must be empty before seeding');
 
   const response = await fetcher(origin + '/api/auth/sign-up/email', {
@@ -70,9 +74,8 @@ export async function seedSyntheticUser({
   await response.body?.cancel().catch(() => {});
   if (!response.ok) throw new Error(`Synthetic signup was rejected with status ${response.status}`);
 
-  const sql = "SELECT count(*) AS total, COALESCE(SUM(CASE WHEN email = 'passkey-rehearsal@example.test' AND emailVerified = 1 THEN 1 ELSE 0 END), 0) AS verified FROM user";
   for (let attempt = 0; attempt < 30; attempt++) {
-    const state = countFrom(await query(sql));
+    const state = countFrom(await query(verifiedUserCountSql));
     if (state.total > 1) throw new Error('The MatMetrics rehearsal D1 contains more than one account');
     if (state.total === 1 && state.verified === 1) return { users: 1, verified: 1 };
     await wait(1_000);
@@ -101,6 +104,9 @@ function parseRows(output) {
 }
 
 function remoteQuery(sql) {
+  if (!approvedRemoteQueries.has(sql)) {
+    throw new Error('Unapproved rehearsal D1 status query');
+  }
   const wrangler = path.join(workerDirectory, 'node_modules/wrangler/bin/wrangler.js');
   const config = path.join(workerDirectory, 'wrangler.rehearsal.jsonc');
   const result = spawnSync(process.execPath, [
@@ -108,7 +114,13 @@ function remoteQuery(sql) {
   ], {
     cwd: workerDirectory,
     encoding: 'utf8',
-    env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
+    env: {
+      HOME: process.env.HOME,
+      PATH: process.env.PATH,
+      CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
+      CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+      WRANGLER_SEND_METRICS: 'false',
+    },
     maxBuffer: 1024 * 1024,
   });
   if (result.error || result.status !== 0) throw new Error('Remote D1 status query failed; Wrangler output was suppressed');
