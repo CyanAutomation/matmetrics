@@ -37,6 +37,18 @@ test('pins a distinct disposable D1, the test origin and RP ID, with preview URL
   assert.equal(config.vars.MATMETRICS_REHEARSAL_FAKE_EMAILS, 'true');
 });
 
+test('uses string rate-limit namespace IDs distinct from the stock Worker', async () => {
+  const config = JSON.parse(await readFile(new URL('../wrangler.rehearsal.jsonc', import.meta.url), 'utf8'));
+  const stock = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  const rehearsalIds = config.ratelimits.map(({ namespace_id }) => namespace_id);
+  const stockIds = [...stock.matchAll(/"namespace_id"\\s*:\\s*"([^"]+)"/g)].map(([, id]) => id);
+
+  assert.equal(rehearsalIds.length, 2);
+  assert.ok(rehearsalIds.every((id) => typeof id === 'string'));
+  assert.equal(new Set(rehearsalIds).size, rehearsalIds.length);
+  assert.ok(rehearsalIds.every((id) => !stockIds.includes(id)));
+});
+
 test('skips automatic Vercel deployment for the preparation branch', async () => {
   const config = JSON.parse(await readFile(new URL('../../../vercel.json', import.meta.url), 'utf8'));
   assert.equal(config.git.deploymentEnabled['codex/isolated-passkey-rehearsal-fixtures'], false);
