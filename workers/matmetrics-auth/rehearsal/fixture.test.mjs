@@ -41,7 +41,7 @@ test('uses string rate-limit namespace IDs distinct from the stock Worker', asyn
   const config = JSON.parse(await readFile(new URL('../wrangler.rehearsal.jsonc', import.meta.url), 'utf8'));
   const stock = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   const rehearsalIds = config.ratelimits.map(({ namespace_id }) => namespace_id);
-  const stockIds = [...stock.matchAll(/"namespace_id"\\s*:\\s*"([^"]+)"/g)].map(([, id]) => id);
+  const stockIds = [...stock.matchAll(/"namespace_id"\s*:\s*"([^"]+)"/g)].map(([, id]) => id);
 
   assert.equal(rehearsalIds.length, 2);
   assert.ok(rehearsalIds.every((id) => typeof id === 'string'));
