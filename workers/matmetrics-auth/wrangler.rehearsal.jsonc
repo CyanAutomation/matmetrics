@@ -22,12 +22,12 @@
   "ratelimits": [
     {
       "name": "AUTH_SIGNIN_LIMITER",
-      "namespace_id": 991003,
+      "namespace_id": "991003",
       "simple": { "limit": 20, "period": 60 }
     },
     {
       "name": "AUTH_REGISTRATION_LIMITER",
-      "namespace_id": 991004,
+      "namespace_id": "991004",
       "simple": { "limit": 10, "period": 60 }
     }
   ],
