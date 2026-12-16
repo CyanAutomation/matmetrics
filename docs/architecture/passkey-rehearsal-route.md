@@ -40,12 +40,14 @@ removed standalone rehearsal route entries after #1002 exceeded Vercel Hobby's
   passwords, account credential rows, sessions, tokens, and signing material.
   The transfer logic is exercised with local SQLite fixtures before any
   hosted transfer is considered.
-- Protect both Workers at the Worker level with Cloudflare Access. Create one
-  reusable Service Auth policy that includes a dedicated service token and
-  attach it only to the two rehearsal Worker applications. Disable preview
-  URLs, add no custom domain or route, and verify a request without service
-  headers is denied on both `workers.dev` hostnames. Keep the token short-lived
-  and delete it after the window.
+- Protect only the exact MatMetrics and MatPort `workers.dev` hostnames with
+  two hostname-based self-hosted Access applications. Give each application
+  one `Service Auth` policy that includes only the dedicated short-lived
+  service token. Create and test both exact-host applications before deploying;
+  do not use wildcard domains, custom hostnames, routes, or Preview URLs.
+  Verify that each direct request without the token receives `401` or `403`,
+  and that a request with the token succeeds. Revoke the token and delete both
+  applications after the window.
 - Configure the temporary Workers' WebAuthn origin and RP ID above. Enable
   enrolment only on the MatMetrics fixture; do not alter live enrolment.
   Confirm the intended Worker revisions and bindings before enabling the route.
@@ -65,12 +67,14 @@ removed standalone rehearsal route entries after #1002 exceeded Vercel Hobby's
   unauthorised rehearsal API request gets 404. An authenticated response for
   any different email, account ID, or session user ID returns a generic 403.
 
-The latest read-only production check found `matmetrics-teal.vercel.app` on
-READY deployment `dpl_7bzUCsNY1bapNqyw3nyUMXrxp5XZ`, commit
-`6d09783a943bcbafb522953c670f3610c2313bdc` (#1003). The previous READY
-deployment is `dpl_GtxVnRb81mvT3kePGiaCZD5UYzEh`, commit
-`9273d9b49d240c5ce56aaf4204410d9db5228fad` (#997). Reconfirm both before any
-approved hosted window. Vercel environment changes apply to new deployments;
+Read-only production baseline rechecked 16 December 2026: `matmetrics-teal.vercel.app`
+serves READY deployment `dpl_7bzUCsNY1bapNqyw3nyUMXrxp5XZ`, commit
+`6d09783a943bcbafb522953c670f3610c2313bdc` (#1003). For a rehearsal deployment
+that needs rollback, restore this exact pre-test #1003 deployment. #997
+(`dpl_GtxVnRb81mvT3kePGiaCZD5UYzEh`, commit
+`9273d9b49d240c5ce56aaf4204410d9db5228fad`) is the earlier READY deployment
+before #1003 and is historical only. Reconfirm the live alias and rollback
+target before each approved hosted window. Vercel environment changes apply to new deployments;
 activation or shutdown through environment changes therefore requires a
 separately approved deployment and production alias action. Neither is part
 of this preparation.
