@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { proxyPasskeyRehearsal, rehearsalPrefix, rehearsalQuietHeaders } from '@/lib/passkey-rehearsal.server';
 
 // Keep API implementations in api-handler.ts modules and register them here
 // so the API surface is emitted as one Next.js route handler.
@@ -15,6 +16,8 @@ import * as githubLogDoctor from '../github/log-doctor/api-handler';
 import * as githubSyncAll from '../github/sync-all/api-handler';
 import * as githubValidate from '../github/validate/api-handler';
 import * as backgroundJobExecutor from '../internal/background-jobs/execute/api-handler';
+import { servePage as rehearsalPage } from '../internal/passkey-rehearsal/api-handler';
+import { serveClient as rehearsalClient } from '../internal/passkey-rehearsal/client/api-handler';
 import * as pluginCreate from '../plugins/create/api-handler';
 import * as pluginDashboardTabs from '../plugins/discovered-dashboard-tabs/api-handler';
 import * as pluginList from '../plugins/list/api-handler';
@@ -149,7 +152,24 @@ async function dispatch(
   request: NextRequest,
   method: ApiMethod | 'HEAD' | 'OPTIONS'
 ): Promise<Response> {
-  const resolution = resolveRoute(request.nextUrl.pathname);
+  const pathname = request.nextUrl.pathname;
+  // Keep this namespace inside the shared Node handler. Standalone route.ts
+  // files here push the Vercel Hobby deployment over its function budget.
+  if (pathname === rehearsalPrefix || pathname.startsWith(rehearsalPrefix + '/')) {
+    const shell = pathname === rehearsalPrefix ? rehearsalPage
+      : pathname === rehearsalPrefix + '/client' ? rehearsalClient
+      : null;
+    if (shell && (method === 'GET' || method === 'HEAD')) {
+      const response = shell(request);
+      return method === 'HEAD' ? withoutBody(response) : response;
+    }
+    if (!shell && (method === 'GET' || method === 'POST')) {
+      return proxyPasskeyRehearsal(request);
+    }
+    return new Response(null, { status: 404, headers: rehearsalQuietHeaders });
+  }
+
+  const resolution = resolveRoute(pathname);
   if (resolution.kind === 'missing') {
     const response = NextResponse.json({ error: 'Not found' }, { status: 404 });
     return method === 'HEAD' ? withoutBody(response) : response;

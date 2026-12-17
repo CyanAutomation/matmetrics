@@ -10,6 +10,9 @@
   "scripts": {
     "dev": "wrangler dev --persist-to ../matmetrics-data/.wrangler/state",
     "deploy": "wrangler deploy",
+    "rehearsal:build": "node rehearsal/build.mjs",
+    "rehearsal:seed": "node rehearsal/seed.mjs",
+    "test:rehearsal": "node --test rehearsal/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "cf-typegen": "wrangler types --env-interface Env",
     "test": "vitest run"
