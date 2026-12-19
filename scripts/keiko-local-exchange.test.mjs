@@ -257,8 +257,6 @@ test('a synthetic MatMetrics session exchanges with local Keiko without exposing
   const savedEnv = Object.fromEntries(
     Object.keys(envOverrides).map((key) => [key, process.env[key]])
   );
-  let originalFetch;
-
   try {
     await writeFile(authConfigPath, JSON.stringify(authConfig, null, 2) + '\n');
     await writeFile(keikoConfigPath, JSON.stringify(keikoConfig, null, 2) + '\n');
@@ -321,32 +319,33 @@ test('a synthetic MatMetrics session exchanges with local Keiko without exposing
     const authTokenBody = await authTokenResponse.json();
     assert.equal(typeof authTokenBody.token, 'string');
 
-    const previous = process.env.NODE_ENV;
-    Object.assign(process.env, envOverrides);
+    const originalFetch = globalThis.fetch;
+    assert.equal(typeof originalFetch, 'function', 'Node global fetch must be available for the local exchange test');
     const issuedTokens = [];
     const keikoRequests = [];
     let internalCookie = null;
-    originalFetch = globalThis.fetch;
-    globalThis.fetch = async (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
-      const response = await originalFetch(input, init);
-      if (url === authOrigin + '/__internal/keiko-token') {
-        internalCookie = headers.get('cookie');
-        const body = await response.clone().json().catch(() => null);
-        if (typeof body?.token === 'string') issuedTokens.push(body.token);
-      }
-      if (url.startsWith(keikoOrigin + '/')) {
-        keikoRequests.push({
-          url,
-          authorization: headers.get('authorization'),
-          cookie: headers.get('cookie'),
-        });
-      }
-      return response;
-    };
 
     try {
+      Object.assign(process.env, envOverrides);
+      globalThis.fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
+        const response = await originalFetch(input, init);
+        if (url === authOrigin + '/__internal/keiko-token') {
+          internalCookie = headers.get('cookie');
+          const body = await response.clone().json().catch(() => null);
+          if (typeof body?.token === 'string') issuedTokens.push(body.token);
+        }
+        if (url.startsWith(keikoOrigin + '/')) {
+          keikoRequests.push({
+            url,
+            authorization: headers.get('authorization'),
+            cookie: headers.get('cookie'),
+          });
+        }
+        return response;
+      };
+
       const request = makeRequest(authOrigin, authTokenBody.token, cookie);
       const principal = makePrincipal(canonicalUserId);
       const accepted = await forwardSessionRequestToKeiko(request, principal, {
@@ -400,8 +399,6 @@ test('a synthetic MatMetrics session exchanges with local Keiko without exposing
       assert.ok(issuedTokens.length >= 3);
     } finally {
       globalThis.fetch = originalFetch;
-      if (previous === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = previous;
     }
   } finally {
     await Promise.all([stopWorker(authWorker), stopWorker(keikoWorker)]);
