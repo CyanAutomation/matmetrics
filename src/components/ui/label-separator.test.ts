@@ -37,19 +37,23 @@ test('Label keeps native association, ref, peer-disabled styles, classes, and cl
   const ref = React.createRef<HTMLLabelElement>();
   const onInputClick = test.mock.fn();
   render(
-    <>
-      <Label
-        ref={ref}
-        htmlFor="member-name"
-        className="custom-caption font-semibold text-muted-foreground"
-        data-testid="member-name-label"
-        aria-describedby="member-name-help"
-      >
-        Member name
-      </Label>
-      <Label data-testid="default-label">Email address</Label>
-      <input id="member-name" onClick={onInputClick} />
-    </>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(
+        Label,
+        {
+          ref,
+          htmlFor: 'member-name',
+          className: 'custom-caption font-semibold text-muted-foreground',
+          'data-testid': 'member-name-label',
+          'aria-describedby': 'member-name-help',
+        },
+        'Member name'
+      ),
+      React.createElement(Label, { 'data-testid': 'default-label' }, 'Email address'),
+      React.createElement('input', { id: 'member-name', onClick: onInputClick })
+    )
   );
 
   const label = screen.getByTestId('member-name-label');
@@ -82,7 +86,7 @@ test('Label keeps native association, ref, peer-disabled styles, classes, and cl
 test('Separator defaults to a decorative horizontal divider with its existing size and styles', () => {
   const ref = React.createRef<HTMLDivElement>();
   const { getByTestId } = render(
-    <Separator ref={ref} data-testid="separator" />
+    React.createElement(Separator, { ref, 'data-testid': 'separator' })
   );
   const separator = getByTestId('separator');
 
@@ -100,19 +104,21 @@ test('Separator defaults to a decorative horizontal divider with its existing si
 
 test('Separator preserves vertical orientation, decorative behavior, caller classes, and data props', () => {
   const { getByTestId } = render(
-    <>
-      <Separator
-        orientation="vertical"
-        className="custom-divider"
-        data-testid="vertical-separator"
-        data-section="navigation"
-      />
-      <Separator
-        orientation="vertical"
-        className="h-8 w-auto"
-        data-testid="custom-sized-separator"
-      />
-    </>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(Separator, {
+        orientation: 'vertical',
+        className: 'custom-divider',
+        'data-testid': 'vertical-separator',
+        'data-section': 'navigation',
+      }),
+      React.createElement(Separator, {
+        orientation: 'vertical',
+        className: 'h-8 w-auto',
+        'data-testid': 'custom-sized-separator',
+      })
+    )
   );
   const separator = getByTestId('vertical-separator');
 
@@ -130,11 +136,11 @@ test('Separator preserves vertical orientation, decorative behavior, caller clas
 
 test('Separator preserves the sidebar divider size and color class composition', () => {
   const { getByTestId } = render(
-    <Separator
-      data-sidebar="separator"
-      className="mx-2 w-auto bg-sidebar-border"
-      data-testid="sidebar-separator"
-    />
+    React.createElement(Separator, {
+      'data-sidebar': 'separator',
+      className: 'mx-2 w-auto bg-sidebar-border',
+      'data-testid': 'sidebar-separator',
+    })
   );
   const separator = getByTestId('sidebar-separator');
 
@@ -148,27 +154,29 @@ test('Separator preserves the sidebar divider size and color class composition',
 
 test('meaningful Separators expose separator role and vertical orientation while honoring ARIA overrides', () => {
   const { getByTestId } = render(
-    <>
-      <Separator
-        decorative={false}
-        orientation="vertical"
-        aria-label="Navigation groups"
-        data-testid="meaningful-vertical"
-      />
-      <Separator
-        decorative={false}
-        orientation="horizontal"
-        role="presentation"
-        data-orientation="custom"
-        data-testid="overridden-horizontal"
-      />
-      <Separator
-        decorative={false}
-        orientation="horizontal"
-        aria-orientation="vertical"
-        data-testid="aria-overridden-horizontal"
-      />
-    </>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(Separator, {
+        decorative: false,
+        orientation: 'vertical',
+        'aria-label': 'Navigation groups',
+        'data-testid': 'meaningful-vertical',
+      }),
+      React.createElement(Separator, {
+        decorative: false,
+        orientation: 'horizontal',
+        role: 'presentation',
+        'data-orientation': 'custom',
+        'data-testid': 'overridden-horizontal',
+      }),
+      React.createElement(Separator, {
+        decorative: false,
+        orientation: 'horizontal',
+        'aria-orientation': 'vertical',
+        'data-testid': 'aria-overridden-horizontal',
+      })
+    )
   );
   const vertical = getByTestId('meaningful-vertical');
   const overriddenHorizontal = getByTestId('overridden-horizontal');
