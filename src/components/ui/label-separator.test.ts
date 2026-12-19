@@ -48,10 +48,14 @@ test('Label keeps native association, ref, peer-disabled styles, classes, and cl
           className: 'custom-caption font-semibold text-muted-foreground',
           'data-testid': 'member-name-label',
           'aria-describedby': 'member-name-help',
-        },
+        } as React.ComponentProps<typeof Label>,
         'Member name'
       ),
-      React.createElement(Label, { 'data-testid': 'default-label' }, 'Email address'),
+      React.createElement(
+        Label,
+        { 'data-testid': 'default-label' } as React.ComponentProps<typeof Label>,
+        'Email address'
+      ),
       React.createElement('input', { id: 'member-name', onClick: onInputClick })
     )
   );
@@ -86,7 +90,10 @@ test('Label keeps native association, ref, peer-disabled styles, classes, and cl
 test('Separator defaults to a decorative horizontal divider with its existing size and styles', () => {
   const ref = React.createRef<HTMLDivElement>();
   const { getByTestId } = render(
-    React.createElement(Separator, { ref, 'data-testid': 'separator' })
+    React.createElement(
+      Separator,
+      { ref, 'data-testid': 'separator' } as React.ComponentProps<typeof Separator>
+    )
   );
   const separator = getByTestId('separator');
 
@@ -112,12 +119,12 @@ test('Separator preserves vertical orientation, decorative behavior, caller clas
         className: 'custom-divider',
         'data-testid': 'vertical-separator',
         'data-section': 'navigation',
-      }),
+      } as React.ComponentProps<typeof Separator>),
       React.createElement(Separator, {
         orientation: 'vertical',
         className: 'h-8 w-auto',
         'data-testid': 'custom-sized-separator',
-      })
+      } as React.ComponentProps<typeof Separator>)
     )
   );
   const separator = getByTestId('vertical-separator');
@@ -140,7 +147,7 @@ test('Separator preserves the sidebar divider size and color class composition',
       'data-sidebar': 'separator',
       className: 'mx-2 w-auto bg-sidebar-border',
       'data-testid': 'sidebar-separator',
-    })
+    } as React.ComponentProps<typeof Separator>)
   );
   const separator = getByTestId('sidebar-separator');
 
@@ -162,20 +169,20 @@ test('meaningful Separators expose separator role and vertical orientation while
         orientation: 'vertical',
         'aria-label': 'Navigation groups',
         'data-testid': 'meaningful-vertical',
-      }),
+      } as React.ComponentProps<typeof Separator>),
       React.createElement(Separator, {
         decorative: false,
         orientation: 'horizontal',
         role: 'presentation',
         'data-orientation': 'custom',
         'data-testid': 'overridden-horizontal',
-      }),
+      } as React.ComponentProps<typeof Separator>),
       React.createElement(Separator, {
         decorative: false,
         orientation: 'horizontal',
         'aria-orientation': 'vertical',
         'data-testid': 'aria-overridden-horizontal',
-      })
+      } as React.ComponentProps<typeof Separator>)
     )
   );
   const vertical = getByTestId('meaningful-vertical');
