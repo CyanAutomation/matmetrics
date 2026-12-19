@@ -303,15 +303,13 @@ test('a synthetic MatMetrics session exchanges with local Keiko without exposing
       '--ip', '127.0.0.1', '--port', String(authPort), '--log-level', 'error',
       '--show-interactive-dev-session=false',
     ], authWorkerRoot, localEnv, [secret, tempRoot]);
+    await waitForHealth(authWorker, authOrigin + '/healthz');
     keikoWorker = startWorker(keikoWrangler, [
       'dev', '--config', keikoConfigPath, '--local', '--persist-to', keikoState,
       '--ip', '127.0.0.1', '--port', String(keikoPort), '--log-level', 'error',
       '--show-interactive-dev-session=false',
     ], keikoRoot, localEnv);
-    await Promise.all([
-      waitForHealth(authWorker, authOrigin + '/healthz'),
-      waitForHealth(keikoWorker, keikoOrigin + '/healthz'),
-    ]);
+    await waitForHealth(keikoWorker, keikoOrigin + '/healthz');
 
     const signature = createHmac('sha256', secret).update(sessionToken).digest('base64');
     const cookie = 'better-auth.session_token=' +
