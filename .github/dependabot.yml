@@ -5,9 +5,15 @@ updates:
     schedule:
       interval: weekly
     groups:
-      github-actions:
-        patterns:
-          - "*"
+      codeql-routine:
+        applies-to: version-updates
+        patterns: ["github/codeql-action", "github/codeql-action/*"]
+        update-types: [minor, patch]
+      actions-routine:
+        applies-to: version-updates
+        patterns: ["*"]
+        exclude-patterns: ["github/codeql-action", "github/codeql-action/*"]
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -19,30 +25,34 @@ updates:
         update-types:
           - version-update:semver-major
     groups:
-      root-npm:
-        patterns:
-          - "*"
+      root-npm-routine:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /workers/matmetrics-auth
     schedule:
       interval: weekly
     groups:
-      auth-worker-npm:
-        patterns:
-          - "*"
+      auth-worker-npm-routine:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /workers/matmetrics-data
     schedule:
       interval: weekly
     groups:
-      data-worker-npm:
-        patterns:
-          - "*"
+      data-worker-npm-routine:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
     groups:
-      go-modules:
-        patterns:
-          - "*"
+      go-modules-routine:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
