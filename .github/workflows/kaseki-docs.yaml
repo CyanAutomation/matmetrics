@@ -54,7 +54,7 @@ jobs:
           command -v jq >/dev/null
 
       - name: Verify controller health
-        uses: CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@104ae57a4594d23e6cb0ddf09ea06ea188c7cf88
+        uses: CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@69ee6635fed9d9c8a1b36c7c696db90403ed2b86
         with:
           base-url: ${{ vars.KASEKI_BASE_URL }}
 
