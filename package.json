@@ -28,6 +28,7 @@
     "test:auth:browser": "node --test e2e/auth-passkey-continuity.test.mjs e2e/support/browser-route-lifecycle.test.mjs",
     "test:keiko:import": "NODE_ENV=test node --import tsx --test scripts/import-keiko-sessions.test.ts",
     "test:keiko:gateway": "NODE_ENV=test node --import tsx --test src/lib/keiko-session-gateway.server.test.ts",
+    "test:keiko:local": "node --import tsx --test scripts/keiko-local-exchange.test.mjs",
     "keiko-api:generate": "openapi-typescript src/lib/keiko-api/openapi.yaml --output src/lib/keiko-api/generated.ts",
     "keiko-api:check": "node scripts/verify-keiko-contract-pin.mjs && npm run keiko-api:generate && git diff --exit-code -- src/lib/keiko-api/generated.ts",
     "auth:production:preflight": "node scripts/better-auth-production-preflight.ts",
