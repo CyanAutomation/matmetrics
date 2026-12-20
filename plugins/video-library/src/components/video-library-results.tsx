@@ -70,6 +70,7 @@ export function VideoLibraryResults({
         title="Saved Videos"
         description={description}
         hasRows={browseState.hasRows}
+        scrollRegionLabel="Saved video results"
         emptyTitle={browseState.title}
         emptyDescription={browseState.description}
         emptyCtaLabel={browseState.ctaLabel}
