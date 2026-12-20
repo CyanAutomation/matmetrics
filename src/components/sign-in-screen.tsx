@@ -3,7 +3,10 @@
 import React, { useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { useActionFeedback } from '@/hooks/use-action-feedback';
-import { getAuthErrorMessage } from '@/lib/auth-error-message';
+import {
+  classifyPasskeySignInFailure,
+  getAuthErrorMessage,
+} from '@/lib/auth-error-message';
 import { SignInScreenView, type AuthMode } from './sign-in-screen-view';
 
 type SignInScreenProps = {
@@ -73,13 +76,14 @@ export function SignInScreen({
       await signInWithPasskey();
       onAuthenticated?.();
     } catch (error) {
+      const failure = classifyPasskeySignInFailure(error);
+      if (failure.kind === 'cancelled') {
+        passkeyFeedback.reset();
+        return;
+      }
+
       passkeyFeedback.showError();
-      setAuthError(
-        getAuthErrorMessage(
-          error,
-          'Could not sign in with a passkey. Please try again.'
-        )
-      );
+      setAuthError(failure.message);
     } finally {
       setIsSubmitting(false);
     }

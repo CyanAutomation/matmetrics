@@ -6,6 +6,7 @@ import {
 } from '@/components/plugins/plugin-state';
 import { PluginSectionCard } from '@/components/plugins/plugin-section-card';
 import { PluginToolbar } from '@/components/plugins/plugin-toolbar';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { cn } from '@/lib/utils';
 
 type PluginFormSectionProps = {
@@ -105,6 +106,7 @@ type PluginTableSectionProps = {
   onEmptyCta?: () => void;
   emptyIcon?: ReactNode;
   hasRows: boolean;
+  scrollRegionLabel?: string;
   children?: ReactNode;
   className?: string;
   contentClassName?: string;
@@ -120,6 +122,7 @@ export function PluginTableSection({
   onEmptyCta,
   emptyIcon,
   hasRows,
+  scrollRegionLabel,
   children,
   className,
   contentClassName,
@@ -134,7 +137,11 @@ export function PluginTableSection({
       surface="data"
     >
       {hasRows ? (
-        <div className="overflow-x-auto">{children}</div>
+        scrollRegionLabel ? (
+          <ScrollRegion label={scrollRegionLabel}>{children}</ScrollRegion>
+        ) : (
+          <div className="overflow-x-auto">{children}</div>
+        )
       ) : (
         <PluginEmptyState
           title={emptyTitle}

@@ -29,6 +29,7 @@ const { cleanup, fireEvent, render, screen, waitFor } =
 const calls: Array<[string, ...string[]]> = [];
 const toastCalls: unknown[] = [];
 let authFailure: Error | null = null;
+let passkeyFailure: unknown = null;
 let SignInScreen: typeof import('./sign-in-screen').SignInScreen;
 
 const auth = {
@@ -37,6 +38,7 @@ const auth = {
   emailPasswordSignupEnabled: true,
   signInWithPasskey: async () => {
     calls.push(['passkey']);
+    if (passkeyFailure) throw passkeyFailure;
   },
   signInWithEmail: async (email: string, password: string) => {
     calls.push(['sign-in', email, password]);
@@ -58,6 +60,7 @@ const feedback = {
   startLoading: () => undefined,
   showSuccess: () => undefined,
   showError: () => undefined,
+  reset: () => undefined,
 };
 
 before(async () => {
@@ -79,6 +82,7 @@ beforeEach(() => {
   calls.length = 0;
   toastCalls.length = 0;
   authFailure = null;
+  passkeyFailure = null;
 });
 
 afterEach(cleanup);
@@ -112,6 +116,72 @@ test('email sign-in authenticates with the entered credentials and continues', a
     ]);
   });
   assert.equal(continued, 1);
+});
+
+test('cancelled passkey sign-in stays quiet and leaves email fallback available', async () => {
+  passkeyFailure = new DOMException(
+    'The user cancelled the passkey request.',
+    'NotAllowedError'
+  );
+  let continued = 0;
+  renderSignInScreen(() => {
+    continued += 1;
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Use a passkey' }));
+
+  await waitFor(() => {
+    assert.deepEqual(calls, [['passkey']]);
+    assert.equal(
+      (screen.getByRole('button', {
+        name: 'Use a passkey',
+      }) as HTMLButtonElement).disabled,
+      false
+    );
+  });
+  assert.equal(toastCalls.length, 0);
+  assert.equal(continued, 0);
+  assert.equal(screen.queryByRole('alert'), null);
+  assert.ok(screen.getByLabelText('Email'));
+  assert.ok(screen.getByLabelText('Password'));
+
+  fireEvent.change(screen.getByLabelText('Email'), {
+    target: { value: 'synthetic@example.test' },
+  });
+  fireEvent.change(screen.getByLabelText('Password'), {
+    target: { value: 'synthetic-passphrase-123' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+  await waitFor(() => {
+    assert.deepEqual(calls, [
+      ['passkey'],
+      ['sign-in', 'synthetic@example.test', 'synthetic-passphrase-123'],
+    ]);
+  });
+  assert.equal(continued, 1);
+});
+
+test('unavailable passkeys give clear email fallback guidance and reset the action', async () => {
+  passkeyFailure = new DOMException(
+    'Passkey APIs are unavailable.',
+    'NotSupportedError'
+  );
+  renderSignInScreen();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Use a passkey' }));
+
+  const error = await screen.findByRole('alert');
+  assert.match(error.textContent ?? '', /passkeys aren't available/i);
+  assert.match(error.textContent ?? '', /use email and password/i);
+  assert.equal(
+    (screen.getByRole('button', {
+      name: 'Use a passkey',
+    }) as HTMLButtonElement).disabled,
+    false
+  );
+  assert.ok(screen.getByLabelText('Email'));
+  assert.ok(screen.getByLabelText('Password'));
 });
 
 test('password reset moves to the verification state and can resend verification', async () => {
