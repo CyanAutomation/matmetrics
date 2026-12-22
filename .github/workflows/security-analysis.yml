@@ -15,8 +15,8 @@ concurrency:
   group: security-analysis-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# CodeQL scans are provided by the repository's default setup. GitHub rejects
-# advanced SARIF uploads while that setup is enabled.
+# Dependency audits are independent of CodeQL analysis. The explicit CodeQL
+# Advanced workflow in codeql.yml runs all three language scans.
 jobs:
   dependency-audit:
     runs-on: ubuntu-24.04
