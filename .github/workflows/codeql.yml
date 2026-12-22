@@ -43,7 +43,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@7bac640ac6f64ac363059485c29a32930e1abf66 # v4
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -51,7 +51,7 @@ jobs:
         if: matrix.language == 'go'
         run: go build -mod=readonly ./...
       - name: Analyze and upload results
-        uses: github/codeql-action/analyze@7bac640ac6f64ac363059485c29a32930e1abf66 # v4
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: '/language:${{ matrix.language }}'
 
