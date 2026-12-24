@@ -227,6 +227,28 @@ func TestBetterAuthConfigRejectsPartialOrMismatchedPilotPair(t *testing.T) {
 	}
 }
 
+func TestServiceURLRejectsLoopbackHTTPOutsideTestOrE2E(t *testing.T) {
+	t.Setenv("NODE_ENV", "production")
+	t.Setenv("MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER", "")
+	for _, raw := range []string{
+		"http://localhost/api/auth/jwks",
+		"http://127.0.0.1/api/auth/jwks",
+		"http://[::1]/api/auth/jwks",
+	} {
+		if err := validateServiceURL(raw, true); err == nil {
+			t.Errorf("validateServiceURL(%q) accepted loopback HTTP in production", raw)
+		}
+	}
+}
+
+func TestServiceURLAllowsLoopbackHTTPForExplicitLocalTest(t *testing.T) {
+	t.Setenv("NODE_ENV", "production")
+	t.Setenv("MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER", "true")
+	if err := validateServiceURL("http://127.0.0.1:8787/api/auth/jwks", true); err != nil {
+		t.Fatalf("validateServiceURL() rejected explicit local E2E URL: %v", err)
+	}
+}
+
 func TestBetterAuthConfigKeepsPilotIssuerDisabledByDefault(t *testing.T) {
 	t.Setenv("MATPORT_ONE_ACCOUNT_GATE_MODE", "off")
 	t.Setenv("MATMETRICS_AUTH_JWKS_URL", "https://legacy.example.test/api/auth/jwks")

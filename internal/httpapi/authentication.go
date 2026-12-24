@@ -315,11 +315,14 @@ func validatePilotIssuer(raw string) error {
 	if parsed.Scheme == "https" {
 		return nil
 	}
-	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) ||
-		os.Getenv("NODE_ENV") != "test" && os.Getenv("MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER") != "true" {
+	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) || !localAuthHTTPAllowed() {
 		return errors.New("issuer must use HTTPS")
 	}
 	return nil
+}
+
+func localAuthHTTPAllowed() bool {
+	return os.Getenv("NODE_ENV") == "test" || os.Getenv("MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER") == "true"
 }
 
 func sameServiceOrigin(first, second string) bool {
@@ -341,7 +344,7 @@ func validateServiceURL(raw string, allowPath bool) error {
 	if parsed.Scheme == "https" {
 		return nil
 	}
-	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) {
+	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) || !localAuthHTTPAllowed() {
 		return errors.New("service URL must use HTTPS")
 	}
 	return nil

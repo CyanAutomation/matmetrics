@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const HANDOFF_COOKIE_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 const HANDOFF_TICKET_LIFETIME_SECONDS = 60 * 60;
-const HANDOFF_COOKIE_PREFIX = 'mm-auth-route=';
 const LEGACY_AUTH_COOKIE_PREFIXES = ['better-auth.'] as const;
 const PILOT_AUTH_COOKIE_PREFIXES = ['matport.'] as const;
 
