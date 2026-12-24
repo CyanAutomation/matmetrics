@@ -73,7 +73,7 @@ export function SignInScreen({
     setIsSubmitting(true);
     passkeyFeedback.startLoading();
     try {
-      await signInWithPasskey();
+      await signInWithPasskey(email);
       onAuthenticated?.();
     } catch (error) {
       const failure = classifyPasskeySignInFailure(error);

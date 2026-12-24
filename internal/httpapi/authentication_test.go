@@ -128,6 +128,122 @@ func TestBetterAuthVerifierAcceptsCanonicalEdDSAToken(t *testing.T) {
 	}
 }
 
+func TestBetterAuthVerifierAcceptsPilotIssuerOnlyForExactCanonicalReadIdentity(t *testing.T) {
+	t.Setenv("NODE_ENV", "test")
+	t.Setenv("MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER", "")
+	legacyPublicKey, legacyPrivateKey := testEd25519Key(t)
+	legacyJWKS := &testJWKS{}
+	legacyJWKS.set(testJWKSJSON(t, "legacy-key", legacyPublicKey), http.StatusOK)
+	legacyServer := httptest.NewServer(http.HandlerFunc(legacyJWKS.serve))
+	defer legacyServer.Close()
+
+	pilotPublicKey, pilotPrivateKey := testEd25519Key(t)
+	pilotJWKS := &testJWKS{}
+	pilotJWKS.set(testJWKSJSON(t, "pilot-key", pilotPublicKey), http.StatusOK)
+	pilotServer := httptest.NewServer(http.HandlerFunc(pilotJWKS.serve))
+	defer pilotServer.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	verifier, err := newBetterAuthVerifier(ctx, betterAuthConfig{
+		PilotEnabled: true,
+		JWKSURL:      legacyServer.URL, Issuer: legacyServer.URL, Audience: testAuthAudience,
+		PilotJWKSURL: pilotServer.URL + "/api/auth/jwks", PilotIssuer: pilotServer.URL,
+		PilotCanonicalID: "synthetic-pilot",
+	}, http.DefaultTransport)
+	if err != nil {
+		t.Fatalf("newBetterAuthVerifier() error = %v", err)
+	}
+
+	legacyClaims := validBetterAuthClaims(time.Now(), legacyServer.URL)
+	legacyToken := signBetterAuthToken(t, "legacy-key", legacyPrivateKey, legacyClaims)
+	if principal, err := verifier.verify(context.Background(), legacyToken); err != nil || principal.UserID != "legacy-account-id" {
+		t.Fatalf("legacy verify() = %#v, %v; want legacy principal", principal, err)
+	}
+
+	newPilotClaims := func() betterAuthTokenClaims {
+		return betterAuthTokenClaims{
+			AppUserID: "synthetic-pilot",
+			RegisteredClaims: jwt.RegisteredClaims{
+				Issuer: pilotServer.URL, Subject: "synthetic-pilot",
+				Audience:  jwt.ClaimStrings{testAuthAudience},
+				IssuedAt:  jwt.NewNumericDate(time.Now().Add(-time.Minute)),
+				ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+			},
+		}
+	}
+	pilotToken := signBetterAuthToken(t, "pilot-key", pilotPrivateKey, newPilotClaims())
+	if principal, err := verifier.verify(context.Background(), pilotToken); err != nil || principal.UserID != "synthetic-pilot" {
+		t.Fatalf("pilot verify() = %#v, %v; want enrolled principal", principal, err)
+	}
+
+	wrongIssuerClaims := newPilotClaims()
+	wrongIssuerClaims.Issuer = "https://unlisted.example.test"
+	wrongIssuer := signBetterAuthToken(t, "pilot-key", pilotPrivateKey, wrongIssuerClaims)
+	if _, err := verifier.verify(context.Background(), wrongIssuer); err == nil {
+		t.Fatal("verify() accepted an unlisted issuer with the pilot key and subject")
+	}
+
+	wrongSubjectClaims := newPilotClaims()
+	wrongSubjectClaims.Subject = "other-account"
+	wrongSubjectClaims.AppUserID = "other-account"
+	wrongSubject := signBetterAuthToken(t, "pilot-key", pilotPrivateKey, wrongSubjectClaims)
+	if _, err := verifier.verify(context.Background(), wrongSubject); err == nil {
+		t.Fatal("verify() accepted a pilot token for an unknown canonical subject")
+	}
+
+	wrongAudienceClaims := newPilotClaims()
+	wrongAudienceClaims.Audience = jwt.ClaimStrings{"keiko-dojo-api"}
+	wrongAudience := signBetterAuthToken(t, "pilot-key", pilotPrivateKey, wrongAudienceClaims)
+	if _, err := verifier.verify(context.Background(), wrongAudience); err == nil {
+		t.Fatal("verify() accepted a pilot token with the wrong audience")
+	}
+
+	extraAudienceClaims := newPilotClaims()
+	extraAudienceClaims.Audience = jwt.ClaimStrings{testAuthAudience, "other"}
+	extraAudience := signBetterAuthToken(t, "pilot-key", pilotPrivateKey, extraAudienceClaims)
+	if _, err := verifier.verify(context.Background(), extraAudience); err == nil {
+		t.Fatal("verify() accepted a pilot token with an ambiguous audience")
+	}
+}
+
+func TestBetterAuthConfigRejectsPartialOrMismatchedPilotPair(t *testing.T) {
+	t.Setenv("NODE_ENV", "test")
+	t.Setenv("MATPORT_ONE_ACCOUNT_GATE_MODE", "pilot")
+	t.Setenv("MATMETRICS_AUTH_JWKS_URL", "https://legacy.example.test/api/auth/jwks")
+	t.Setenv("MATMETRICS_AUTH_ISSUER", "https://legacy.example.test")
+	t.Setenv("MATMETRICS_AUTH_AUDIENCE", testAuthAudience)
+	t.Setenv("MATPORT_GATE_LEGACY_ISSUER", "https://legacy.example.test")
+	t.Setenv("MATPORT_GATE_ISSUER", "https://matport.example.test")
+	t.Setenv("MATPORT_AUTH_JWKS_URL", "https://other.example.test/api/auth/jwks")
+	t.Setenv("MATPORT_GATE_CANONICAL_ID", "synthetic-pilot")
+	if _, err := betterAuthConfigFromEnv(); !errors.Is(err, errAuthConfiguration) {
+		t.Fatalf("betterAuthConfigFromEnv() error = %v, want configuration rejection for mismatched pair", err)
+	}
+	t.Setenv("MATPORT_AUTH_JWKS_URL", "https://matport.example.test/api/auth/jwks")
+	t.Setenv("MATPORT_GATE_CANONICAL_ID", "synthetic/pilot")
+	if _, err := betterAuthConfigFromEnv(); !errors.Is(err, errAuthConfiguration) {
+		t.Fatalf("betterAuthConfigFromEnv() error = %v, want configuration rejection for invalid canonical ID", err)
+	}
+}
+
+func TestBetterAuthConfigKeepsPilotIssuerDisabledByDefault(t *testing.T) {
+	t.Setenv("MATPORT_ONE_ACCOUNT_GATE_MODE", "off")
+	t.Setenv("MATMETRICS_AUTH_JWKS_URL", "https://legacy.example.test/api/auth/jwks")
+	t.Setenv("MATMETRICS_AUTH_ISSUER", "https://legacy.example.test")
+	t.Setenv("MATMETRICS_AUTH_AUDIENCE", testAuthAudience)
+	t.Setenv("MATPORT_GATE_ISSUER", "https://matport.example.test")
+	t.Setenv("MATPORT_AUTH_JWKS_URL", "https://matport.example.test/api/auth/jwks")
+	t.Setenv("MATPORT_GATE_CANONICAL_ID", "synthetic-pilot")
+	config, err := betterAuthConfigFromEnv()
+	if err != nil {
+		t.Fatalf("betterAuthConfigFromEnv() error = %v", err)
+	}
+	if config.PilotEnabled {
+		t.Fatal("betterAuthConfigFromEnv() enabled the pilot without the gate")
+	}
+}
+
 func TestRequireAuthenticatedUserAcceptsBetterAuthAndAttachesCanonicalPrincipal(t *testing.T) {
 	resetBetterAuthVerifierForTest()
 	t.Cleanup(resetBetterAuthVerifierForTest)

@@ -191,6 +191,97 @@ test('forwards only the Better Auth session cookie to the trusted Worker and onl
   }
 });
 
+test('exchanges the enrolled MatPort session for a five-minute read-only Keiko token without exposing it', async () => {
+  const canonicalId = 'synthetic-pilot-account';
+  const pilotIssuer = 'https://matport-pilot.example.test';
+  const pilotJwksUrl = `${pilotIssuer}/api/auth/jwks`;
+  const pilotWorkerUrl = 'https://matport-auth.example.workers.dev';
+  const { privateKey, publicKey } = await generateKeyPair('EdDSA', { crv: 'Ed25519' });
+  const keyId = 'matport-pilot-gateway-key';
+  const publicJwk = { ...(await exportJWK(publicKey)), alg: 'EdDSA', kid: keyId, use: 'sig' };
+  const token = await new SignJWT({ appUserId: canonicalId, scope: 'sessions:read' })
+    .setProtectedHeader({ alg: 'EdDSA', kid: keyId })
+    .setSubject(canonicalId)
+    .setIssuer(pilotIssuer)
+    .setAudience('keiko-dojo-api')
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(privateKey);
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    calls.push({ url, init: input instanceof Request ? { headers: input.headers, method: input.method } : init });
+    if (url === `${pilotWorkerUrl}/__internal/keiko-token`) {
+      assert.deepEqual(JSON.parse(String(init?.body)), { expectedUserId: canonicalId, scopes: ['sessions:read'] });
+      return Response.json({ token, scopes: ['sessions:read'] });
+    }
+    if (url === pilotJwksUrl) return Response.json({ keys: [publicJwk] });
+    if (url === `${keikoUrl}/v1/sessions`) return Response.json({
+      data: [], pagination: { hasMore: false, nextCursor: null },
+    });
+    throw new Error(`Unexpected outbound request: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    await withEnv(async () => {
+      const request = new NextRequest(`${authOrigin}/api/sessions/list`, {
+        headers: {
+          authorization: 'Bearer matport-application-token',
+          cookie: `__Secure-matport.session_token=pilot-session`,
+          origin: authOrigin,
+          'sec-fetch-site': 'same-origin',
+        },
+      });
+      const user = {
+        userId: canonicalId,
+        appUserId: canonicalId,
+        provider: 'better-auth' as const,
+        email: null,
+        displayName: null,
+        emailVerified: true,
+        verifiedIssuer: pilotIssuer,
+        oneAccountRoute: { application: 'matport' as const, writer: 'matport' as const, session: 'matport' as const },
+      };
+      const response = await forwardSessionRequestToKeiko(request, user, {
+        path: '/v1/sessions', method: 'GET', scope: 'sessions:read',
+      });
+      assert.equal(response.status, 200);
+      assert.doesNotMatch(await response.text(), /eyJ/);
+
+      const exchange = calls.find((call) => call.url === `${pilotWorkerUrl}/__internal/keiko-token`);
+      assert.ok(exchange);
+      const exchangeHeaders = new Headers(exchange.init?.headers);
+      assert.equal(exchangeHeaders.get('cookie'), '__Secure-matport.session_token=pilot-session');
+      assert.equal(exchangeHeaders.get('authorization'), 'Bearer matport-application-token');
+      const keikoCall = calls.find((call) => call.url === `${keikoUrl}/v1/sessions`);
+      assert.ok(keikoCall);
+      assert.equal(new Headers(keikoCall.init?.headers).get('authorization'), `Bearer ${token}`);
+      assert.equal(new Headers(keikoCall.init?.headers).get('cookie'), null);
+
+      const deniedWrite = await forwardSessionRequestToKeiko(request, user, {
+        path: '/v1/sessions', method: 'POST', scope: 'sessions:write', body: {},
+      });
+      assert.equal(deniedWrite.status, 403);
+    }, {
+      CLOUDFLARE_AUTH_WORKER_URL: authUrl,
+      CLOUDFLARE_AUTH_WORKER_HOST: new URL(authUrl).hostname,
+      MATPORT_AUTH_WORKER_URL: pilotWorkerUrl,
+      MATPORT_AUTH_WORKER_HOST: new URL(pilotWorkerUrl).hostname,
+      MATPORT_GATE_ISSUER: pilotIssuer,
+      MATPORT_AUTH_JWKS_URL: pilotJwksUrl,
+      MATPORT_GATE_CANONICAL_ID: canonicalId,
+      KEIKO_API_BASE_URL: keikoUrl,
+      MATMETRICS_AUTH_FRONTEND_ORIGIN: authOrigin,
+      MATMETRICS_AUTH_ISSUER: issuer,
+      MATMETRICS_AUTH_JWKS_URL: jwksUrl,
+      NODE_ENV: 'production',
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('forwards the idempotency key through the typed gateway and preserves its conflict code', async () => {
   const { privateKey, publicKey } = await generateKeyPair('EdDSA', { crv: 'Ed25519' });
   const keyId = 'keiko-idempotency-gateway-test-key';

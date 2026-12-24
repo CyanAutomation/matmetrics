@@ -83,7 +83,8 @@ flowchart LR
   executor[Signed Next.js background executor]
 
   browser -->|same-origin /api/*| next
-  browser -->|same-origin /api/auth/* rewrite| auth
+  browser -->|same-origin /api/auth/*| next
+  next -->|fixed server-side auth proxy| auth
   next -->|verify matmetrics-api JWT via JWKS| auth
   next -->|Better Auth cookie + verified bearer for exchange| auth
   auth --> shared
@@ -120,20 +121,27 @@ through the same-origin `/api/auth` rewrite; the passkey RP ID is
 
 | Step | Current behavior |
 | --- | --- |
-| Password sign-in | The browser calls same-origin `/api/auth/sign-in/email`; Next rewrites it to the Auth Worker. The Worker enforces email verification, rate limits, and configured sign-in policy, then Better Auth sets the session cookie. |
-| Passkey sign-in or registration | The browser calls Better Auth passkey endpoints through the same rewrite. The Auth Worker checks registration policy. Better Auth verifies WebAuthn responses against the configured RP ID and exact origin. Existing passkey records remain in the shared MatMetrics D1. |
-| Session cookie | Better Auth's default cookie name is `better-auth.session_token` in development and `__Secure-better-auth.session_token` on HTTPS production. The source does not set a `Domain`, so it is host-only; defaults are `Path=/`, `HttpOnly`, `Secure` on HTTPS, and `SameSite=Lax`. No cookie-cache plugin is configured. |
+| Password sign-in | The browser calls same-origin `/api/auth/sign-in/email`; the shared API handler proxies it to the fixed Auth Worker while the one-account gate is off. The Worker enforces email verification, rate limits, and configured sign-in policy, then Better Auth sets the session cookie. |
+| Passkey sign-in or registration | The browser calls Better Auth passkey endpoints through the shared API handler. The Auth Worker checks registration policy. Better Auth verifies WebAuthn responses against the configured RP ID and exact origin. Existing passkey records remain in the shared MatMetrics D1. |
+| Session cookie | Legacy Better Auth cookies keep the default `better-auth.session_token` name in development and `__Secure-better-auth.session_token` on HTTPS production. The source does not set a `Domain`, so it is host-only; defaults are `Path=/`, `HttpOnly`, `Secure` on HTTPS, and `SameSite=Lax`. The local one-account implementation uses a separate `matport.` cookie prefix for MatPort sessions. No cookie-cache plugin is configured. |
 | Browser API token | `getAuthHeaders` first calls `authClient.getSession()` and then `authClient.token()`. The JWT plugin uses the configured issuer and `matmetrics-api` audience; its expiry defaults to 15 minutes. The bearer is sent to the same-origin MatMetrics API facade, not directly to Keiko. |
 | API verification | Next verifies the JWT signature using the Auth Worker JWKS, configured issuer, and audience, then uses the verified `appUserId` for routing and ownership. The Go API uses the same issuer/audience configuration. |
 | Keiko exchange | For a Keiko request, Next forwards the matching host cookie and verified bearer only to `__internal/keiko-token`, after exact-origin and `Sec-Fetch-Site: same-origin` checks. The Auth Worker verifies the Better Auth session and bearer belong to the same user, then issues a `keiko-dojo-api` token with requested scopes and a five-minute maximum lifetime. The browser cookie is never forwarded to Keiko. |
 | Renewal and expiry | A valid Better Auth session expires after seven days by default and is extended when used after the one-day `updateAge`; the Worker does not override these defaults. `getAuthHeaders` gets a fresh 15-minute API JWT for requests. If session verification fails, API writes pause in the account-scoped queue and authentication recovery can resume them. Keiko availability failures do not themselves sign the user out. |
-| Sign-out and recovery | The browser calls Better Auth sign-out through the same-origin rewrite, which revokes the server session. Password-reset email is the existing fallback for verified accounts; an account holder can then use or add passkeys through account settings. The passkey migration guide documents the operational checks. |
+| Sign-out and recovery | The browser calls Better Auth sign-out through the shared API handler, which revokes the selected server session. Password-reset email is the existing fallback for verified accounts; an account holder can then use or add passkeys through account settings. The passkey migration guide documents the operational checks. |
 
-The Vercel auth rewrite is `/api/auth/:path*` to the configured Auth Worker
-URL. The API facade's internal exchange URL is separately pinned to the
-expected `workers.dev` host. No broad CORS or parent-domain cookie setting is
-configured. See [the Companion domain ADR](./adr-companion-domain-auth.md)
-for the future routing decision and its approval boundary.
+The shared Node API handler owns `/api/auth/*` routing, including the existing
+fixed Auth Worker proxy and the server-side route handoff. The one-account gate
+defaults to `off`; when a pilot is separately configured, only the enrolled
+identifier is routed to the fixed MatPort Worker, and the identifier itself
+does not authorize a session. A signed host-only routing cookie selects which
+session cookie is forwarded. The Keiko exchange URL remains separately pinned
+to the expected `workers.dev` host. No broad CORS or parent-domain cookie
+setting is configured. The MatPort implementation is local and is not deployed;
+the production alias remains on its prior deployment. See the [issuer and
+handoff contract](../issuer-jwks-audience-handoff-contract.md) and [Companion
+domain ADR](./adr-companion-domain-auth.md) for the exact trust and approval
+boundaries.
 
 ## Responsibility matrix
 
@@ -155,7 +163,7 @@ for the future routing decision and its approval boundary.
 
 | Workflow | Execution path, checks, storage, and failure behavior |
 | --- | --- |
-| Sign in | Browser calls same-origin `/api/auth/*`; Next rewrites to the Auth Worker (`next.config.ts`). Better Auth verifies trusted origin, uses its D1 binding, and issues the `matmetrics-api` JWT. Passkey endpoints use configured allowed origins and RP ID (`workers/matmetrics-auth/src/auth.ts`, `wrangler.jsonc`). Auth Worker source applies rate limits and sign-up/enrolment gates in `workers/matmetrics-auth/src/index.ts`. |
+| Sign in | Browser calls same-origin `/api/auth/*`; the shared API handler proxies to the fixed Auth Worker when the one-account gate is off. In the local pilot implementation, a server-signed handoff selects the fixed MatPort Worker for the enrolled identifier. Better Auth verifies trusted origin, uses its D1 binding, and issues the `matmetrics-api` JWT. Passkey endpoints use configured allowed origins and RP ID (`workers/matmetrics-auth/src/auth.ts`, `wrangler.jsonc`). Auth Worker source applies rate limits, sign-up/enrolment gates, and the existing migrated-identity writer guard in `workers/matmetrics-auth/src/index.ts`. |
 | Create | `saveSession` writes an account-scoped create operation and its UUID key to the durable browser queue before the create-mode probe or first create POST. Authenticated `/api/sessions/create-mode` derives `legacy`, `keiko-idempotent`, or `keiko-unavailable` from the verified account allowlist and server rollout flag. Queue replay freezes the payload and persists `attempted` before sending. Keiko replay uses the same key; legacy mode strips only an unattempted key and pauses an ambiguous attempted create. The create route independently fails closed for cutover accounts until idempotent create is enabled. |
 | List | `getSessions` reads the scoped browser cache and refreshes `/api/sessions/list`. The authenticated route sends cutover accounts through `listAllKeikoSessions`, aggregating Keiko pages and their `{session, revision}` records; other accounts use authorized GitHub/local storage or Go proxy. The browser normalizes fields and retains the Keiko revision snapshot. Network failures leave cached sessions visible and surface refresh status. |
 | Retrieve one | `/api/sessions/[id]` authenticates and checks the account route; Keiko returns the record and strong user-scoped ETag. The MatMetrics facade exposes the numeric revision snapshot separately and passes through only recognized revision ETags. Legacy retrieval reads the authorized Markdown file and its GitHub SHA where applicable. |

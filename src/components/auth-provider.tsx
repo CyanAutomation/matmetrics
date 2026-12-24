@@ -44,7 +44,7 @@ type AuthContextValue = {
   canSavePreferences: boolean;
   getAuthToken: () => Promise<string | null>;
   retryPreferencesLoad: () => Promise<void>;
-  signInWithPasskey: () => Promise<void>;
+  signInWithPasskey: (email: string) => Promise<void>;
   addPasskey: (name: string) => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (
@@ -92,6 +92,38 @@ async function assertAuthClientResult(
   fallback: string
 ): Promise<void> {
   if (result.error) throw new Error(result.error.message || fallback);
+}
+
+async function selectAuthHandoff(identifier: string): Promise<string | null> {
+  const response = await fetch('/api/auth/__handoff', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ identifier }),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Authentication routing is unavailable');
+  const value: unknown = await response.json();
+  if (!value || typeof value !== 'object' || !('ticket' in value)) return null;
+  return typeof value.ticket === 'string' ? value.ticket : null;
+}
+
+function addHandoffTicket(target: string, ticket: string | null): string {
+  if (!ticket) return target;
+  const url = new URL(target, window.location.origin);
+  url.searchParams.set('handoff', ticket);
+  return url.toString();
+}
+
+async function restoreAuthHandoffFromLocation(): Promise<void> {
+  const ticket = new URLSearchParams(window.location.search).get('handoff');
+  if (!ticket) return;
+  const response = await fetch('/api/auth/__handoff/restore', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ticket }),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Authentication routing could not be verified');
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -224,10 +256,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const generation = ++authLoadGenerationRef.current;
         await loadPreferencesForUser(user.uid, generation);
       },
-      async signInWithPasskey() {
+      async signInWithPasskey(email) {
         if (!betterAuthConfigured) {
           throw new Error('Passkey authentication is not configured');
         }
+        await selectAuthHandoff(email);
         const result = await authClient.signIn.passkey();
         await assertAuthClientResult(result, 'Passkey sign-in failed');
       },
@@ -248,6 +281,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!betterAuthConfigured) {
           throw new Error('Better Auth is not configured');
         }
+        await selectAuthHandoff(email);
         const result = await authClient.signIn.email({ email, password });
         await assertAuthClientResult(result, 'Email sign-in failed');
       },
@@ -255,11 +289,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!emailPasswordSignupEnabled) {
           throw new Error('Email sign-up is disabled');
         }
+        const ticket = await selectAuthHandoff(email);
         const result = await authClient.signUp.email({
           name: name.trim(),
           email,
           password,
-          callbackURL: `${window.location.origin}/`,
+          callbackURL: addHandoffTicket(`${window.location.origin}/`, ticket),
         });
         await assertAuthClientResult(result, 'Account creation failed');
       },
@@ -267,9 +302,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!betterAuthConfigured) {
           throw new Error('Better Auth is not configured');
         }
+        const ticket = await selectAuthHandoff(email);
         const result = await authClient.requestPasswordReset({
           email,
-          redirectTo: `${window.location.origin}/reset-password`,
+          redirectTo: addHandoffTicket(`${window.location.origin}/reset-password`, ticket),
         });
         await assertAuthClientResult(
           result,
@@ -280,9 +316,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!betterAuthConfigured) {
           throw new Error('Better Auth is not configured');
         }
+        const ticket = await selectAuthHandoff(email);
         const result = await authClient.sendVerificationEmail({
           email,
-          callbackURL: `${window.location.origin}/`,
+          callbackURL: addHandoffTicket(`${window.location.origin}/`, ticket),
         });
         await assertAuthClientResult(
           result,
@@ -293,6 +330,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!betterAuthConfigured) {
           throw new Error('Better Auth is not configured');
         }
+        await restoreAuthHandoffFromLocation();
         const result = await authClient.resetPassword({ newPassword, token });
         await assertAuthClientResult(result, 'Could not reset your password');
       },

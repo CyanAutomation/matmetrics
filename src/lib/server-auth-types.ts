@@ -7,6 +7,8 @@ export type AuthenticatedPrincipal = {
   email: string | null;
   displayName: string | null;
   emailVerified: boolean;
+  /** Set only after issuer-specific signature and claim verification. */
+  verifiedIssuer?: string;
   /** Present only after the server gate verifies the enrolled account mapping. */
   oneAccountRoute?: {
     application: 'matmetrics' | 'matport';

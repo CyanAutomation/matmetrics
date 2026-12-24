@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { proxyPasskeyRehearsal, rehearsalPrefix, rehearsalQuietHeaders } from '@/lib/passkey-rehearsal.server';
+import { proxyAuthRequest, restoreAuthHandoff, selectAuthHandoff } from '@/lib/auth-handoff.server';
 
 // Keep API implementations in api-handler.ts modules and register them here
 // so the API surface is emitted as one Next.js route handler.
@@ -148,6 +149,24 @@ function withoutBody(response: Response): Response {
   });
 }
 
+async function dispatchAuth(
+  request: NextRequest,
+  method: ApiMethod | 'HEAD' | 'OPTIONS',
+): Promise<Response | null> {
+  const pathname = request.nextUrl.pathname;
+  if (pathname === '/api/auth/__handoff') {
+    return method === 'POST'
+      ? selectAuthHandoff(request)
+      : new Response(null, { status: 405, headers: { Allow: 'POST' } });
+  }
+  if (pathname === '/api/auth/__handoff/restore') {
+    return method === 'POST'
+      ? restoreAuthHandoff(request)
+      : new Response(null, { status: 405, headers: { Allow: 'POST' } });
+  }
+  return pathname.startsWith('/api/auth/') ? proxyAuthRequest(request) : null;
+}
+
 async function dispatch(
   request: NextRequest,
   method: ApiMethod | 'HEAD' | 'OPTIONS'
@@ -168,6 +187,9 @@ async function dispatch(
     }
     return new Response(null, { status: 404, headers: rehearsalQuietHeaders });
   }
+
+  const authResponse = await dispatchAuth(request, method);
+  if (authResponse) return authResponse;
 
   const resolution = resolveRoute(pathname);
   if (resolution.kind === 'missing') {

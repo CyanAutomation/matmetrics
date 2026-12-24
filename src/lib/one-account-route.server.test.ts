@@ -66,8 +66,9 @@ test('the server authentication boundary requires the signed app mapping for the
   const keys = await generateKeyPair('EdDSA');
   const jwk = { ...await exportJWK(keys.publicKey), kid: 'route-test', alg: 'EdDSA' };
   const env = {
-    ...config, MATMETRICS_AUTH_ISSUER: matport, MATMETRICS_AUTH_AUDIENCE: 'matmetrics-api',
-    MATMETRICS_AUTH_JWKS_URL: `${matport}/jwks`, MATMETRICS_AUTH_TEST_MODE: 'false',
+    ...config, MATMETRICS_AUTH_ISSUER: legacy, MATMETRICS_AUTH_AUDIENCE: 'matmetrics-api',
+    MATMETRICS_AUTH_JWKS_URL: `${legacy}/jwks`, MATPORT_AUTH_JWKS_URL: `${matport}/api/auth/jwks`,
+    MATPORT_GATE_LEGACY_ISSUER: legacy, MATMETRICS_AUTH_TEST_MODE: 'false',
     CLOUDFLARE_DATA_WORKER_URL: 'https://data.example.test', MATMETRICS_INTERNAL_API_SECRET: 'synthetic-test-secret',
   };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
@@ -77,7 +78,7 @@ test('the server authentication boundary requires the signed app mapping for the
   Object.assign(process.env, env);
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url === `${matport}/jwks`) return Response.json({ keys: [jwk] });
+    if (url === `${matport}/api/auth/jwks` || url === `${legacy}/jwks`) return Response.json({ keys: [jwk] });
     assert.equal(url, 'https://data.example.test/v1/identity-route-mapping');
     assert.equal(new Headers(init?.headers).get('x-matmetrics-user-id'), enrolled);
     assert.match(new Headers(init?.headers).get('authorization') ?? '', /^Bearer [a-f0-9]{64}$/);
@@ -100,8 +101,12 @@ test('the server authentication boundary requires the signed app mapping for the
     assert.deepEqual(rolledBack.oneAccountRoute, { application: 'matmetrics', writer: 'matport', session: 'matport' });
     counts = { ...ready, exactCount: 0 };
     assert.equal((await authenticate(matport, enrolled) as NextResponse).status, 403);
-    assert.equal((await authenticate(matport, 'synthetic-other') as NextResponse).status, 403);
-    assert.equal((await authenticate(legacy, enrolled) as NextResponse).status, 401);
+    assert.equal((await authenticate(matport, 'synthetic-other') as NextResponse).status, 401);
+    counts = ready;
+    const legacyRead = await authenticate(legacy, enrolled);
+    assert.ok(!(legacyRead instanceof NextResponse));
+    assert.deepEqual(legacyRead.oneAccountRoute, { application: 'matmetrics', writer: 'matport', session: 'matmetrics' });
+    counts = { ...ready, exactCount: 0 };
     for (const mode of ['enabled', '']) {
       process.env.MATPORT_ONE_ACCOUNT_GATE_MODE = mode;
       assert.equal((await authenticate(matport, enrolled) as NextResponse).status, 500);
@@ -112,9 +117,12 @@ test('the server authentication boundary requires the signed app mapping for the
     process.env.MATPORT_GATE_ISSUER = matport;
     process.env.MATMETRICS_AUTH_ISSUER = 'https://unlisted.example.test';
     assert.equal((await authenticate('https://unlisted.example.test', enrolled) as NextResponse).status, 500);
-    delete process.env.MATMETRICS_AUTH_ISSUER;
-    assert.equal((await authenticate(matport, enrolled) as NextResponse).status, 500);
-    assert.equal(reads, 3, 'nonenrolled and wrong-issuer requests do not read the mapping');
+    process.env.MATMETRICS_AUTH_ISSUER = legacy;
+    counts = ready;
+    const restoredPilot = await authenticate(matport, enrolled);
+    assert.ok(!(restoredPilot instanceof NextResponse));
+    assert.equal(restoredPilot.oneAccountRoute?.application, 'matport');
+    assert.equal(reads, 5, 'nonenrolled and wrong-subject requests do not read the mapping');
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, value] of Object.entries(previous)) {

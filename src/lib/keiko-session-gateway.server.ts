@@ -13,9 +13,13 @@ import type { components } from './keiko-api/generated';
 import { isValidIdempotencyKey } from './keiko-api/idempotency';
 
 const KEIKO_AUDIENCE = 'keiko-dojo-api';
-const SESSION_COOKIE_NAMES = [
+const LEGACY_SESSION_COOKIE_NAMES = [
   '__Secure-better-auth.session_token',
   'better-auth.session_token',
+] as const;
+const PILOT_SESSION_COOKIE_NAMES = [
+  '__Secure-matport.session_token',
+  'matport.session_token',
 ] as const;
 const ALLOWED_SCOPES = new Set([
   'sessions:read',
@@ -43,8 +47,7 @@ class GatewayError extends Error {
   }
 }
 
-let cachedJwksUrl = '';
-let cachedJwks: ReturnType<typeof createRemoteJWKSet> | undefined;
+const cachedJwks = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
 function fail(status: number, message: string): never {
   throw new GatewayError(status, message);
@@ -69,6 +72,34 @@ function exactOrigin(): string {
   return configured;
 }
 
+function isLocalAuthHttp(url: URL): boolean {
+  const localRuntime = process.env.NODE_ENV !== 'production' ||
+    process.env.MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER === 'true';
+  return localRuntime && url.protocol === 'http:' && isLoopbackHost(url.hostname);
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
+function hasSafeUrlShape(url: URL): boolean {
+  return !url.username && !url.password && !url.search && !url.hash &&
+    (url.pathname === '/' || url.pathname === '');
+}
+
+function isExpectedWorkerHost(url: URL, hostConfig: string): boolean {
+  const expectedWorkerHost = process.env[hostConfig]?.trim().toLowerCase();
+  if (!expectedWorkerHost || url.hostname !== expectedWorkerHost || url.port !== '') return false;
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+workers\.dev$/.test(expectedWorkerHost);
+}
+
+function isAllowedBaseUrl(url: URL, allowedWorker: boolean, hostConfig: string): boolean {
+  const localHttp = isLocalAuthHttp(url);
+  if (url.protocol !== 'https:' && !localHttp) return false;
+  if (!hasSafeUrlShape(url)) return false;
+  return !allowedWorker || localHttp || isExpectedWorkerHost(url, hostConfig);
+}
+
 function validatedBaseUrl(name: string, allowedWorker: boolean, hostConfig = 'CLOUDFLARE_AUTH_WORKER_HOST'): URL {
   const value = process.env[name]?.trim();
   if (!value) fail(503, 'Session service is unavailable');
@@ -78,52 +109,48 @@ function validatedBaseUrl(name: string, allowedWorker: boolean, hostConfig = 'CL
   } catch {
     fail(503, 'Session service is unavailable');
   }
-  const localHttp =
-    process.env.NODE_ENV !== 'production' &&
-    url.protocol === 'http:' &&
-    (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
-  const expectedWorkerHost = process.env[hostConfig]?.trim().toLowerCase();
-  const validExpectedWorkerHost = Boolean(
-    expectedWorkerHost &&
-    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+workers\.dev$/.test(expectedWorkerHost)
-  );
-  if (
-    (url.protocol !== 'https:' && !localHttp) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.pathname !== '/' && url.pathname !== '') ||
-    (allowedWorker && !localHttp && (
-      !validExpectedWorkerHost ||
-      url.hostname !== expectedWorkerHost ||
-      url.port !== ''
-    ))
-  ) {
+  if (!isAllowedBaseUrl(url, allowedWorker, hostConfig)) {
     fail(503, 'Session service is unavailable');
   }
   return url;
 }
 
-function sessionCookieHeader(request: NextRequest): string {
+function sessionCookieRoute(name: string): 'legacy' | 'matport' | null {
+  if ((LEGACY_SESSION_COOKIE_NAMES as readonly string[]).includes(name)) return 'legacy';
+  if ((PILOT_SESSION_COOKIE_NAMES as readonly string[]).includes(name)) return 'matport';
+  return null;
+}
+
+function sessionCookieValue(trimmed: string): string {
+  const separator = trimmed.indexOf('=');
+  if (separator <= 0) return '';
+  const name = trimmed.slice(0, separator).trim();
+  const value = trimmed.slice(separator + 1).trim();
+  if (!value || value.length > 2048 || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z%]+$/.test(value)) {
+    fail(401, 'A valid session is required');
+  }
+  return `${name}=${value}`;
+}
+
+function sessionCookieHeader(request: NextRequest, user: AuthenticatedPrincipal): string {
   const raw = request.headers.get('cookie');
   if (!raw || raw.length > 4096 || raw.includes(',')) {
     fail(401, 'A valid session is required');
   }
+  const selectedRoute = user.oneAccountRoute?.session === 'matport' ? 'matport' : 'legacy';
   const matches: string[] = [];
+  let knownCookieCount = 0;
   for (const part of raw.split(';')) {
     const trimmed = part.trim();
     const separator = trimmed.indexOf('=');
     if (separator <= 0) continue;
     const name = trimmed.slice(0, separator).trim();
-    if (!(SESSION_COOKIE_NAMES as readonly string[]).includes(name)) continue;
-    const value = trimmed.slice(separator + 1).trim();
-    if (!value || value.length > 2048 || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z%]+$/.test(value)) {
-      fail(401, 'A valid session is required');
-    }
-    matches.push(`${name}=${value}`);
+    const route = sessionCookieRoute(name);
+    if (!route) continue;
+    knownCookieCount += 1;
+    if (route === selectedRoute) matches.push(sessionCookieValue(trimmed));
   }
-  if (matches.length !== 1) fail(401, 'A valid session is required');
+  if (matches.length !== 1 || knownCookieCount !== 1) fail(401, 'A valid session is required');
   return matches[0]!;
 }
 
@@ -167,10 +194,54 @@ function safeQuery(query: URLSearchParams | undefined): URLSearchParams {
 }
 
 function getJwks(url: string) {
-  if (cachedJwks && cachedJwksUrl === url) return cachedJwks;
-  cachedJwks = createRemoteJWKSet(new URL(url), { timeoutDuration: 5000 });
-  cachedJwksUrl = url;
-  return cachedJwks;
+  const existing = cachedJwks.get(url);
+  if (existing) return existing;
+  const remote = createRemoteJWKSet(new URL(url), { timeoutDuration: 5000 });
+  cachedJwks.set(url, remote);
+  return remote;
+}
+
+function configuredExchangeIssuer(pilot: boolean): { issuer: string; jwksUrl: string } {
+  const issuerName = pilot ? 'MATPORT_GATE_ISSUER' : 'MATMETRICS_AUTH_ISSUER';
+  const jwksName = pilot ? 'MATPORT_AUTH_JWKS_URL' : 'MATMETRICS_AUTH_JWKS_URL';
+  const issuer = process.env[issuerName]?.trim();
+  const jwksUrl = process.env[jwksName]?.trim();
+  if (!issuer || !jwksUrl) fail(503, 'Session authentication is unavailable');
+  return { issuer, jwksUrl };
+}
+
+function isLocalPilotIssuer(url: URL): boolean {
+  return process.env.MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER === 'true' &&
+    url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
+}
+
+function validatePilotExchangeIssuer(user: AuthenticatedPrincipal, issuer: string, jwksUrl: string): string {
+  const canonicalId = process.env.MATPORT_GATE_CANONICAL_ID?.trim();
+  if (!canonicalId || user.appUserId !== canonicalId || user.userId !== canonicalId || user.verifiedIssuer !== issuer) {
+    fail(503, 'Session authentication is unavailable');
+  }
+  let issuerUrl: URL;
+  let jwks: URL;
+  try {
+    issuerUrl = new URL(issuer);
+    jwks = new URL(jwksUrl);
+  } catch {
+    fail(503, 'Session authentication is unavailable');
+  }
+  const localPilot = isLocalPilotIssuer(issuerUrl);
+  const validOrigin = issuerUrl.origin === issuer && (issuerUrl.protocol === 'https:' || localPilot);
+  const validJwks = jwks.origin === issuer && jwks.pathname === '/api/auth/jwks' &&
+    (jwks.protocol === 'https:' || localPilot) && !jwks.search && !jwks.hash && !jwks.username && !jwks.password;
+  if (!validOrigin || !validJwks) fail(503, 'Session authentication is unavailable');
+  return canonicalId;
+}
+
+function exchangeIssuerPair(user: AuthenticatedPrincipal): { issuer: string; jwksUrl: string; canonicalId?: string } {
+  const pilot = user.oneAccountRoute?.session === 'matport';
+  const { issuer, jwksUrl } = configuredExchangeIssuer(pilot);
+  if (user.verifiedIssuer && user.verifiedIssuer !== issuer) fail(503, 'Session authentication is unavailable');
+  if (!pilot) return { issuer, jwksUrl };
+  return { issuer, jwksUrl, canonicalId: validatePilotExchangeIssuer(user, issuer, jwksUrl) };
 }
 
 function validateIssuedTokenPayload(
@@ -200,6 +271,12 @@ function validateIssuedTokenPayload(
   }
 }
 
+function validatePilotKeikoIdentity(payload: JWTPayload, canonicalId: string | undefined): void {
+  if (canonicalId && (payload.sub !== canonicalId || payload.appUserId !== canonicalId)) {
+    fail(502, 'Session token validation failed');
+  }
+}
+
 function exchangeWorker(user: AuthenticatedPrincipal, scopes: string[]): URL {
   if (user.oneAccountRoute?.session !== 'matport') return validatedBaseUrl('CLOUDFLARE_AUTH_WORKER_URL', true);
   if (scopes.length !== 1 || scopes[0] !== 'sessions:read') {
@@ -225,7 +302,7 @@ async function issueKeikoToken(
     fail(403, 'Request origin could not be verified');
   }
   const authorization = verifiedMatmetricsBearerHeader(request);
-  const cookie = sessionCookieHeader(request);
+  const cookie = sessionCookieHeader(request, user);
   const workerUrl = exchangeWorker(user, scopes);
   const endpoint = new URL('/__internal/keiko-token', workerUrl);
   const timeout = AbortSignal.timeout(5000);
@@ -270,9 +347,7 @@ async function issueKeikoToken(
     fail(502, 'Session token validation failed');
   }
 
-  const issuer = process.env.MATMETRICS_AUTH_ISSUER?.trim();
-  const jwksUrl = process.env.MATMETRICS_AUTH_JWKS_URL?.trim();
-  if (!issuer || !jwksUrl) fail(503, 'Session authentication is unavailable');
+  const { issuer, jwksUrl, canonicalId } = exchangeIssuerPair(user);
   try {
     const { payload } = await jwtVerify(envelope.token, getJwks(jwksUrl), {
       algorithms: ['EdDSA'],
@@ -282,6 +357,7 @@ async function issueKeikoToken(
       clockTolerance: 5,
     });
     validateIssuedTokenPayload(payload, user.appUserId, scopes);
+    validatePilotKeikoIdentity(payload, canonicalId);
   } catch (error) {
     if (error instanceof GatewayError) throw error;
     fail(502, 'Session token validation failed');
