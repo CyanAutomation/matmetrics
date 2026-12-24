@@ -102,6 +102,18 @@ test('the server authentication boundary requires the signed app mapping for the
     assert.equal((await authenticate(matport, enrolled) as NextResponse).status, 403);
     assert.equal((await authenticate(matport, 'synthetic-other') as NextResponse).status, 403);
     assert.equal((await authenticate(legacy, enrolled) as NextResponse).status, 401);
+    for (const mode of ['enabled', '']) {
+      process.env.MATPORT_ONE_ACCOUNT_GATE_MODE = mode;
+      assert.equal((await authenticate(matport, enrolled) as NextResponse).status, 500);
+    }
+    process.env.MATPORT_ONE_ACCOUNT_GATE_MODE = 'pilot';
+    delete process.env.MATPORT_GATE_ISSUER;
+    assert.equal((await authenticate(matport, enrolled) as NextResponse).status, 500);
+    process.env.MATPORT_GATE_ISSUER = matport;
+    process.env.MATMETRICS_AUTH_ISSUER = 'https://unlisted.example.test';
+    assert.equal((await authenticate('https://unlisted.example.test', enrolled) as NextResponse).status, 500);
+    delete process.env.MATMETRICS_AUTH_ISSUER;
+    assert.equal((await authenticate(matport, enrolled) as NextResponse).status, 500);
     assert.equal(reads, 3, 'nonenrolled and wrong-issuer requests do not read the mapping');
   } finally {
     globalThis.fetch = originalFetch;

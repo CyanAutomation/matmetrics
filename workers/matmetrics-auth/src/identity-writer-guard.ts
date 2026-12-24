@@ -10,8 +10,13 @@ export function migratedIdentityId(config: WriterConfig): string | null {
   const mode = config.MATPORT_ONE_ACCOUNT_GATE_MODE ?? 'off';
   if (mode === 'off') return null;
   const id = config.MATPORT_GATE_CANONICAL_ID;
-  if ((mode !== 'pilot' && mode !== 'rollback') || !id || !/^[A-Za-z0-9_-]{1,255}$/.test(id)) {
-    throw new Error('Invalid identity writer configuration');
+  if (mode !== 'pilot' && mode !== 'rollback') {
+    console.error('Invalid MATPORT_ONE_ACCOUNT_GATE_MODE');
+    throw new Error('Invalid identity writer mode');
+  }
+  if (!id || !/^[A-Za-z0-9_-]{1,255}$/.test(id)) {
+    console.error('Missing or invalid MATPORT_GATE_CANONICAL_ID');
+    throw new Error('Invalid identity writer enrollment');
   }
   return id;
 }

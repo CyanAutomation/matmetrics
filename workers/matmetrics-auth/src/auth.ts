@@ -17,15 +17,13 @@ export const auth = betterAuth({
   databaseHooks: {
     session: {
       create: { before: async (session) => {
-        try { return session.userId !== migratedIdentityId(env); } catch { return false; }
+        return session.userId !== migratedIdentityId(env);
       } },
     },
     verification: {
       create: { before: async (verification) => {
-        try {
-          const id = migratedIdentityId(env);
-          return !id || !verification.identifier.startsWith('reset-password:') || verification.value !== id;
-        } catch { return false; }
+        const id = migratedIdentityId(env);
+        return !id || !verification.identifier.startsWith('reset-password:') || verification.value !== id;
       } },
     },
   },

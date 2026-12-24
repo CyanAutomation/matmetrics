@@ -114,6 +114,27 @@ async function passkeyCount(userId: string): Promise<number> {
 }
 
 describe('MatMetrics auth Worker integration', () => {
+  it('reports invalid writer configuration as unavailable', async () => {
+    const previousMode = env.MATPORT_ONE_ACCOUNT_GATE_MODE;
+    const previousId = env.MATPORT_GATE_CANONICAL_ID;
+    try {
+      for (const [mode, id] of [['enabled', 'synthetic'], ['pilot', ''], ['rollback', 'invalid id']]) {
+        env.MATPORT_ONE_ACCOUNT_GATE_MODE = mode;
+        env.MATPORT_GATE_CANONICAL_ID = id;
+        const response = await workerFetch(authRequest('/get-session'));
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ code: 'IDENTITY_ROUTE_UNAVAILABLE' });
+      }
+      env.MATPORT_ONE_ACCOUNT_GATE_MODE = 'off';
+      expect((await workerFetch(authRequest('/get-session'))).status).toBe(200);
+    } finally {
+      if (previousMode === undefined) delete env.MATPORT_ONE_ACCOUNT_GATE_MODE;
+      else env.MATPORT_ONE_ACCOUNT_GATE_MODE = previousMode;
+      if (previousId === undefined) delete env.MATPORT_GATE_CANONICAL_ID;
+      else env.MATPORT_GATE_CANONICAL_ID = previousId;
+    }
+  });
+
   it('keeps existing sessions readable but blocks legacy writes for the enrolled account in both modes', async () => {
     const previousMode = env.MATPORT_ONE_ACCOUNT_GATE_MODE;
     const previousId = env.MATPORT_GATE_CANONICAL_ID;

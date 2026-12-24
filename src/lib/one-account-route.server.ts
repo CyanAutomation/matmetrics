@@ -1,4 +1,5 @@
 import { requestDataWorker } from './data-worker-client.server';
+import { AuthConfigurationError } from './server-auth-errors';
 import type { AuthenticatedPrincipal } from './server-auth-types';
 
 type Mode = 'off' | 'pilot' | 'rollback';
@@ -111,10 +112,16 @@ function verifiedRouteIdentity(
 }
 
 export async function applyOneAccountRoute(user: AuthenticatedPrincipal): Promise<AuthenticatedPrincipal | null> {
-  if (!process.env.MATPORT_ONE_ACCOUNT_GATE_MODE || process.env.MATPORT_ONE_ACCOUNT_GATE_MODE === 'off') return user;
+  if ((process.env.MATPORT_ONE_ACCOUNT_GATE_MODE ?? 'off') === 'off') return user;
+  const config = gateConfig(process.env);
+  const issuer = process.env.MATMETRICS_AUTH_ISSUER?.trim();
+  if (!config || !issuer || (issuer !== config.legacy && issuer !== config.pilot)) {
+    console.error('Invalid MatPort one-account routing configuration');
+    throw new AuthConfigurationError();
+  }
   // The existing verifier accepts only its configured issuer. No additional
   // issuer is trusted by enabling the routing policy.
-  const identity = verifiedRouteIdentity(user, process.env.MATMETRICS_AUTH_ISSUER?.trim() ?? '');
+  const identity = verifiedRouteIdentity(user, issuer);
   const decision = identity && await decideOneAccountRoute(identity, 'application', readOneAccountMapping);
   if (!decision || decision.kind === 'deny') return null;
   const { application, writer, session } = decision;
