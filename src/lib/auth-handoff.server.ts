@@ -28,6 +28,11 @@ function gateEnabled(): boolean {
   return true;
 }
 
+function hasCleanOriginSyntax(url: URL, configured: string): boolean {
+  return url.origin === configured && url.pathname === '/' && !url.search && !url.hash &&
+    !url.username && !url.password;
+}
+
 function publicOrigin(request: NextRequest): URL {
   const configured = process.env.MATMETRICS_AUTH_FRONTEND_ORIGIN?.trim();
   if (!configured) return new URL(request.nextUrl.origin);
@@ -37,10 +42,7 @@ function publicOrigin(request: NextRequest): URL {
   } catch {
     throw new HandoffError(503, 'Authentication service is unavailable');
   }
-  if (url.origin !== configured || url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
-    throw new HandoffError(503, 'Authentication service is unavailable');
-  }
-  if (url.protocol !== 'https:' && !isLocalWorkerUrl(url)) {
+  if (!hasCleanOriginSyntax(url, configured) || (url.protocol !== 'https:' && !isLocalWorkerUrl(url))) {
     throw new HandoffError(503, 'Authentication service is unavailable');
   }
   return url;
@@ -71,12 +73,20 @@ function makeTicket(route: AuthRoute, expiresAt: number): string {
   return `${payload}.${signature(payload).toString('base64url')}`;
 }
 
-function readTicket(ticket: string): { route: AuthRoute; expiresAt: number } {
+function invalidRoutingTicket(): HandoffError {
+  return new HandoffError(401, 'Authentication routing could not be verified');
+}
+
+function splitTicket(ticket: string): { payload: string; suppliedSignature: string } {
   if (ticket.length > 256 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(ticket)) {
-    throw new HandoffError(401, 'Authentication routing could not be verified');
+    throw invalidRoutingTicket();
   }
   const [payload, suppliedSignature] = ticket.split('.');
-  if (!payload || !suppliedSignature) throw new HandoffError(401, 'Authentication routing could not be verified');
+  if (!payload || !suppliedSignature) throw invalidRoutingTicket();
+  return { payload, suppliedSignature };
+}
+
+function verifyTicketSignature(payload: string, suppliedSignature: string): string {
   const expected = signature(payload);
   let actual: Buffer;
   let decoded: string;
@@ -84,18 +94,27 @@ function readTicket(ticket: string): { route: AuthRoute; expiresAt: number } {
     actual = Buffer.from(suppliedSignature, 'base64url');
     decoded = Buffer.from(payload, 'base64url').toString('utf8');
   } catch {
-    throw new HandoffError(401, 'Authentication routing could not be verified');
+    throw invalidRoutingTicket();
   }
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-    throw new HandoffError(401, 'Authentication routing could not be verified');
+    throw invalidRoutingTicket();
   }
+  return decoded;
+}
+
+function parseTicketPayload(decoded: string): { route: AuthRoute; expiresAt: number } {
   const match = /^(legacy|matport)\.(\d{10,13})$/.exec(decoded);
-  if (!match) throw new HandoffError(401, 'Authentication routing could not be verified');
+  if (!match) throw invalidRoutingTicket();
   const expiresAt = Number(match[2]);
   if (!Number.isSafeInteger(expiresAt) || expiresAt < Math.floor(Date.now() / 1000)) {
-    throw new HandoffError(401, 'Authentication routing could not be verified');
+    throw invalidRoutingTicket();
   }
   return { route: match[1] as AuthRoute, expiresAt };
+}
+
+function readTicket(ticket: string): { route: AuthRoute; expiresAt: number } {
+  const { payload, suppliedSignature } = splitTicket(ticket);
+  return parseTicketPayload(verifyTicketSignature(payload, suppliedSignature));
 }
 
 function readHandoffCookie(request: NextRequest): AuthRoute | null {
@@ -109,18 +128,19 @@ function readHandoffCookie(request: NextRequest): AuthRoute | null {
   return readTicket(value).route;
 }
 
+function authCookieNames(raw: string): string[] {
+  return raw.split(';').flatMap((part) => {
+    const separator = part.indexOf('=');
+    return separator <= 0 ? [] : [part.slice(0, separator).trim()];
+  });
+}
+
 function routeFromAuthCookies(request: NextRequest): AuthRoute | null {
   const raw = request.headers.get('cookie');
   if (!raw) return null;
-  let legacy = false;
-  let pilot = false;
-  for (const part of raw.split(';')) {
-    const separator = part.indexOf('=');
-    if (separator <= 0) continue;
-    const name = part.slice(0, separator).trim();
-    legacy ||= hasAuthCookiePrefix(name, LEGACY_AUTH_COOKIE_PREFIXES);
-    pilot ||= hasAuthCookiePrefix(name, PILOT_AUTH_COOKIE_PREFIXES);
-  }
+  const names = authCookieNames(raw);
+  const legacy = names.some((name) => hasAuthCookiePrefix(name, LEGACY_AUTH_COOKIE_PREFIXES));
+  const pilot = names.some((name) => hasAuthCookiePrefix(name, PILOT_AUTH_COOKIE_PREFIXES));
   if (legacy && pilot) throw new HandoffError(401, 'Authentication routing is ambiguous');
   return pilot ? 'matport' : legacy ? 'legacy' : null;
 }
@@ -143,20 +163,39 @@ function isConfiguredWorkerHost(value: string | undefined, hostname: string): bo
     /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+workers\.dev$/.test(expectedHost));
 }
 
-function validatedWorkerUrl(name: string, hostName: string): URL {
+function configuredWorkerUrl(name: string): URL {
   const value = process.env[name]?.trim();
   if (!value) throw new HandoffError(503, 'Authentication service is unavailable');
-  let url: URL;
   try {
-    url = new URL(value);
+    return new URL(value);
   } catch {
     throw new HandoffError(503, 'Authentication service is unavailable');
   }
+}
+
+function hasAllowedWorkerProtocol(url: URL, localHttp: boolean): boolean {
+  return url.protocol === 'https:' || localHttp;
+}
+
+function hasCleanWorkerUrlParts(url: URL): boolean {
+  return !url.username && !url.password && !url.search && !url.hash &&
+    (url.pathname === '/' || url.pathname === '');
+}
+
+function hasAllowedWorkerHost(url: URL, localHttp: boolean, expectedWorkerHost: string | undefined): boolean {
+  return localHttp || (isConfiguredWorkerHost(expectedWorkerHost, url.hostname) && url.port === '');
+}
+
+function isSafeWorkerUrl(url: URL, localHttp: boolean, expectedWorkerHost: string | undefined): boolean {
+  if (!hasAllowedWorkerProtocol(url, localHttp)) return false;
+  if (!hasCleanWorkerUrlParts(url)) return false;
+  return hasAllowedWorkerHost(url, localHttp, expectedWorkerHost);
+}
+
+function validatedWorkerUrl(name: string, hostName: string): URL {
+  const url = configuredWorkerUrl(name);
   const localHttp = isLocalWorkerUrl(url);
-  const expectedWorkerHost = process.env[hostName];
-  if ((url.protocol !== 'https:' && !localHttp) || url.username || url.password || url.search || url.hash ||
-      (url.pathname !== '/' && url.pathname !== '') ||
-      (!localHttp && (!isConfiguredWorkerHost(expectedWorkerHost, url.hostname) || url.port !== ''))) {
+  if (!isSafeWorkerUrl(url, localHttp, process.env[hostName])) {
     throw new HandoffError(503, 'Authentication service is unavailable');
   }
   return url;

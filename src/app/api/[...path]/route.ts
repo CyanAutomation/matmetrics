@@ -167,49 +167,43 @@ async function dispatchAuth(
   return pathname.startsWith('/api/auth/') ? proxyAuthRequest(request) : null;
 }
 
-async function dispatch(
+function isRehearsalPath(pathname: string): boolean {
+  return pathname === rehearsalPrefix || pathname.startsWith(rehearsalPrefix + '/');
+}
+
+function rehearsalShell(pathname: string): ((request: NextRequest) => Response) | null {
+  if (pathname === rehearsalPrefix) return rehearsalPage;
+  if (pathname === rehearsalPrefix + '/client') return rehearsalClient;
+  return null;
+}
+
+function notFoundRehearsalResponse(): Response {
+  return new Response(null, { status: 404, headers: rehearsalQuietHeaders });
+}
+
+async function dispatchRehearsal(
   request: NextRequest,
   method: ApiMethod | 'HEAD' | 'OPTIONS'
-): Promise<Response> {
+): Promise<Response | null> {
   const pathname = request.nextUrl.pathname;
-  // Keep this namespace inside the shared Node handler. Standalone route.ts
-  // files here push the Vercel Hobby deployment over its function budget.
-  if (pathname === rehearsalPrefix || pathname.startsWith(rehearsalPrefix + '/')) {
-    const shell = pathname === rehearsalPrefix ? rehearsalPage
-      : pathname === rehearsalPrefix + '/client' ? rehearsalClient
-      : null;
-    if (shell && (method === 'GET' || method === 'HEAD')) {
-      const response = shell(request);
-      return method === 'HEAD' ? withoutBody(response) : response;
-    }
-    if (!shell && (method === 'GET' || method === 'POST')) {
-      return proxyPasskeyRehearsal(request);
-    }
-    return new Response(null, { status: 404, headers: rehearsalQuietHeaders });
-  }
-
-  const authResponse = await dispatchAuth(request, method);
-  if (authResponse) return authResponse;
-
-  const resolution = resolveRoute(pathname);
-  if (resolution.kind === 'missing') {
-    const response = NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (!isRehearsalPath(pathname)) return null;
+  const shell = rehearsalShell(pathname);
+  if (shell && (method === 'GET' || method === 'HEAD')) {
+    const response = shell(request);
     return method === 'HEAD' ? withoutBody(response) : response;
   }
-  if (resolution.kind === 'bad-parameter') {
-    const response = NextResponse.json(
-      { error: 'Invalid path parameter' },
-      { status: 400 }
-    );
-    return method === 'HEAD' ? withoutBody(response) : response;
-  }
+  if (!shell && (method === 'GET' || method === 'POST')) return proxyPasskeyRehearsal(request);
+  return notFoundRehearsalResponse();
+}
 
-  const { handlers, id } = resolution;
+async function dispatchFoundRoute(
+  request: NextRequest,
+  method: ApiMethod | 'HEAD' | 'OPTIONS',
+  route: Extract<RouteResolution, { kind: 'found' }>
+): Promise<Response> {
+  const { handlers, id } = route;
   if (method === 'OPTIONS') {
-    return new Response(null, {
-      status: 204,
-      headers: { Allow: getAllowedMethods(handlers) },
-    });
+    return new Response(null, { status: 204, headers: { Allow: getAllowedMethods(handlers) } });
   }
 
   const handler = method === 'HEAD' ? handlers.GET : handlers[method];
@@ -218,13 +212,40 @@ async function dispatch(
     return method === 'HEAD' ? withoutBody(response) : response;
   }
 
-  const response = await handler(request, {
-    params: Promise.resolve({ id: id ?? '' }),
-  });
-  if (method === 'HEAD') {
-    return withoutBody(response);
+  const response = await handler(request, { params: Promise.resolve({ id: id ?? '' }) });
+  return method === 'HEAD' ? withoutBody(response) : response;
+}
+
+async function dispatchResolvedRoute(
+  request: NextRequest,
+  method: ApiMethod | 'HEAD' | 'OPTIONS',
+  pathname: string
+): Promise<Response> {
+  const resolution = resolveRoute(pathname);
+  if (resolution.kind === 'missing') {
+    const response = NextResponse.json({ error: 'Not found' }, { status: 404 });
+    return method === 'HEAD' ? withoutBody(response) : response;
   }
-  return response;
+  if (resolution.kind === 'bad-parameter') {
+    const response = NextResponse.json({ error: 'Invalid path parameter' }, { status: 400 });
+    return method === 'HEAD' ? withoutBody(response) : response;
+  }
+  return dispatchFoundRoute(request, method, resolution);
+}
+
+async function dispatch(
+  request: NextRequest,
+  method: ApiMethod | 'HEAD' | 'OPTIONS'
+): Promise<Response> {
+  const pathname = request.nextUrl.pathname;
+  // Keep this namespace inside the shared Node handler. Standalone route.ts
+  // files here push the Vercel Hobby deployment over its function budget.
+  const rehearsalResponse = await dispatchRehearsal(request, method);
+  if (rehearsalResponse) return rehearsalResponse;
+
+  const authResponse = await dispatchAuth(request, method);
+  if (authResponse) return authResponse;
+  return dispatchResolvedRoute(request, method, pathname);
 }
 
 export const dynamic = 'force-dynamic';

@@ -132,26 +132,31 @@ function sessionCookieValue(trimmed: string): string {
   return `${name}=${value}`;
 }
 
+type RoutedSessionCookie = { route: 'legacy' | 'matport'; raw: string };
+
+function recognizedSessionCookies(raw: string): RoutedSessionCookie[] {
+  const matches: RoutedSessionCookie[] = [];
+  for (const part of raw.split(';')) {
+    const trimmed = part.trim();
+    const separator = trimmed.indexOf('=');
+    if (separator <= 0) continue;
+    const route = sessionCookieRoute(trimmed.slice(0, separator).trim());
+    if (route) matches.push({ route, raw: trimmed });
+  }
+  return matches;
+}
+
 function sessionCookieHeader(request: NextRequest, user: AuthenticatedPrincipal): string {
   const raw = request.headers.get('cookie');
   if (!raw || raw.length > 4096 || raw.includes(',')) {
     fail(401, 'A valid session is required');
   }
   const selectedRoute = user.oneAccountRoute?.session === 'matport' ? 'matport' : 'legacy';
-  const matches: string[] = [];
-  let knownCookieCount = 0;
-  for (const part of raw.split(';')) {
-    const trimmed = part.trim();
-    const separator = trimmed.indexOf('=');
-    if (separator <= 0) continue;
-    const name = trimmed.slice(0, separator).trim();
-    const route = sessionCookieRoute(name);
-    if (!route) continue;
-    knownCookieCount += 1;
-    if (route === selectedRoute) matches.push(sessionCookieValue(trimmed));
+  const matches = recognizedSessionCookies(raw);
+  if (matches.length !== 1 || matches[0]?.route !== selectedRoute) {
+    fail(401, 'A valid session is required');
   }
-  if (matches.length !== 1 || knownCookieCount !== 1) fail(401, 'A valid session is required');
-  return matches[0]!;
+  return sessionCookieValue(matches[0]!.raw);
 }
 
 function verifiedMatmetricsBearerHeader(request: NextRequest): string {
@@ -215,24 +220,38 @@ function isLocalPilotIssuer(url: URL): boolean {
     url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
 }
 
-function validatePilotExchangeIssuer(user: AuthenticatedPrincipal, issuer: string, jwksUrl: string): string {
-  const canonicalId = process.env.MATPORT_GATE_CANONICAL_ID?.trim();
-  if (!canonicalId || user.appUserId !== canonicalId || user.userId !== canonicalId || user.verifiedIssuer !== issuer) {
-    fail(503, 'Session authentication is unavailable');
-  }
-  let issuerUrl: URL;
-  let jwks: URL;
+function isCanonicalPilotPrincipal(user: AuthenticatedPrincipal, canonicalId: string, issuer: string): boolean {
+  return user.appUserId === canonicalId && user.userId === canonicalId && user.verifiedIssuer === issuer;
+}
+
+function parsePilotExchangeUrls(issuer: string, jwksUrl: string): { issuerUrl: URL; jwks: URL } {
   try {
-    issuerUrl = new URL(issuer);
-    jwks = new URL(jwksUrl);
+    return { issuerUrl: new URL(issuer), jwks: new URL(jwksUrl) };
   } catch {
     fail(503, 'Session authentication is unavailable');
   }
+}
+
+function isValidPilotIssuerUrl(issuerUrl: URL, issuer: string, localPilot: boolean): boolean {
+  return issuerUrl.origin === issuer && (issuerUrl.protocol === 'https:' || localPilot);
+}
+
+function isValidPilotJwksUrl(jwks: URL, issuer: string, localPilot: boolean): boolean {
+  return jwks.origin === issuer && jwks.pathname === '/api/auth/jwks' &&
+    (jwks.protocol === 'https:' || localPilot) && !jwks.search && !jwks.hash &&
+    !jwks.username && !jwks.password;
+}
+
+function validatePilotExchangeIssuer(user: AuthenticatedPrincipal, issuer: string, jwksUrl: string): string {
+  const canonicalId = process.env.MATPORT_GATE_CANONICAL_ID?.trim();
+  if (!canonicalId || !isCanonicalPilotPrincipal(user, canonicalId, issuer)) {
+    fail(503, 'Session authentication is unavailable');
+  }
+  const { issuerUrl, jwks } = parsePilotExchangeUrls(issuer, jwksUrl);
   const localPilot = isLocalPilotIssuer(issuerUrl);
-  const validOrigin = issuerUrl.origin === issuer && (issuerUrl.protocol === 'https:' || localPilot);
-  const validJwks = jwks.origin === issuer && jwks.pathname === '/api/auth/jwks' &&
-    (jwks.protocol === 'https:' || localPilot) && !jwks.search && !jwks.hash && !jwks.username && !jwks.password;
-  if (!validOrigin || !validJwks) fail(503, 'Session authentication is unavailable');
+  if (!isValidPilotIssuerUrl(issuerUrl, issuer, localPilot) || !isValidPilotJwksUrl(jwks, issuer, localPilot)) {
+    fail(503, 'Session authentication is unavailable');
+  }
   return canonicalId;
 }
 

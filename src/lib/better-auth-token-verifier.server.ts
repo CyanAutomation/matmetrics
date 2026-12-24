@@ -27,16 +27,21 @@ function isLoopbackIssuerUrl(url: URL): boolean {
     url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
 }
 
+function isValidIssuerUrl(url: URL, configured: string): boolean {
+  if (url.origin !== configured) return false;
+  if (url.protocol !== 'https:' && !isLoopbackIssuerUrl(url)) return false;
+  return url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash;
+}
+
 function validateIssuer(value: string): string {
+  let url: URL;
   try {
-    const url = new URL(value);
-    const local = isLoopbackIssuerUrl(url);
-    if (url.origin !== value || (url.protocol !== 'https:' && !local) || url.pathname !== '/' ||
-        url.username || url.password || url.search || url.hash) throw new Error();
-    return value;
+    url = new URL(value);
   } catch {
     throw new AuthConfigurationError();
   }
+  if (!isValidIssuerUrl(url, value)) throw new AuthConfigurationError();
+  return value;
 }
 
 function isSafeJwksUrl(url: URL): boolean {
