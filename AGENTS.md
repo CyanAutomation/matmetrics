@@ -75,10 +75,10 @@ npm run lint       # Lint with ESLint
 
 ## Changed-code Fallow audit
 
-- Install the locked dependencies with `npm ci` using the repository's CI Node version.
+- Install the root locked dependencies with `npm ci` using the repository's CI Node version. The root audit covers the application, scripts, and both Worker packages; keep Worker-specific tests and validation as separate required checks.
 - After staging JavaScript or TypeScript changes and before committing or pushing, run `npm run fallow:staged` from the repository root. This uses the installed lockfile version and gates only introduced findings. Fix or explain introduced findings and report the result in the PR; tooling errors mean the audit is unverified, not passed.
 - Before declaring a PR ready, set `TARGET_BRANCH` from the actual PR target, not an assumed default. Run `git fetch --no-tags origin "refs/heads/$TARGET_BRANCH"`; only if the fetch succeeds, resolve the full branch comparison with `base="$(git merge-base HEAD FETCH_HEAD)"`, then run `npm run fallow:audit -- --base "$base" --gate new-only --format json`. If the target is missing, fetch fails, or the base is empty or cannot be resolved, stop and report the audit as unverified. The full-branch audit includes committed changes that a staged-only audit misses. Review and report the actual verdict (clean, warnings, introduced findings, or execution error); never infer a clean audit from a green advisory job.
-- The separate PR audit is advisory, against the actual PR merge base. Do not broaden exclusions, suppress findings, or weaken tests to clear it. Check the existing architecture and runtime contracts before removing flagged code.
+- The separate PR audit requires successful execution against the actual PR merge base; valid findings remain advisory. Review the uploaded seven-day validated report and its introduced/worsened file locations. The audit is not a substitute for functional, type, or security checks. Do not broaden exclusions, suppress findings, or weaken tests to clear it. Check the existing architecture and runtime contracts before removing flagged code.
 
 ## Conventions
 
