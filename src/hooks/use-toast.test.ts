@@ -13,10 +13,12 @@ const domGlobalNames = [
   'window',
   'document',
   'navigator',
+  'Element',
   'HTMLElement',
   'Node',
   'NodeFilter',
   'Event',
+  'EventTarget',
   'CustomEvent',
   'MutationObserver',
   'getComputedStyle',
@@ -31,10 +33,12 @@ const originalDomGlobals = new Map(
 Object.assign(globalThis, {
   window: dom.window,
   document: dom.window.document,
+  Element: dom.window.Element,
   HTMLElement: dom.window.HTMLElement,
   Node: dom.window.Node,
   NodeFilter: dom.window.NodeFilter,
   Event: dom.window.Event,
+  EventTarget: dom.window.EventTarget,
   CustomEvent: dom.window.CustomEvent,
   MutationObserver: dom.window.MutationObserver,
   getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
@@ -63,6 +67,22 @@ after(() => {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
     else Reflect.deleteProperty(globalThis, name);
   }
+});
+
+test('toast DOM globals expose native members from the fixture window', () => {
+  const element = document.createElement('button');
+  element.setAttribute('aria-label', 'Save session');
+  assert.equal(
+    Element.prototype.getAttribute.call(element, 'aria-label'),
+    'Save session'
+  );
+
+  let called = false;
+  EventTarget.prototype.addEventListener.call(element, 'toast-fixture', () => {
+    called = true;
+  });
+  EventTarget.prototype.dispatchEvent.call(element, new Event('toast-fixture'));
+  assert.equal(called, true);
 });
 
 test('useToast displays a toast after a user action', async () => {
