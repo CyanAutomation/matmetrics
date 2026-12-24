@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 
 import worker, { type Env } from './index';
 
@@ -184,6 +185,35 @@ test('worker.fetch routes a signed preferences read through the production handl
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   assert.deepEqual(await response.json(), { preferences: null, revision: 0 });
+});
+
+test('identity route mapping reads the signed account and reports all four counts', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE app_users (id TEXT);
+      CREATE TABLE auth_identities (provider TEXT, provider_subject TEXT, app_user_id TEXT);
+      INSERT INTO app_users VALUES ('user-1'), ('user-2');
+      INSERT INTO auth_identities VALUES ('better-auth', 'user-1', 'user-1');`);
+    const database = { prepare: (sql: string) => ({
+      bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) }),
+    }) };
+    const { env } = createEnv();
+    const testEnv = { ...env, DB: database } as unknown as Env;
+    const path = '/v1/identity-route-mapping';
+    const headers = await signedHeaders('GET', path, '');
+    const read = () => worker.fetch(new Request(`https://worker.example.test${path}`, { headers }), testEnv);
+    assert.deepEqual(await (await read()).json(), {
+      subjectCount: 1, canonicalCount: 1, exactCount: 1, appUserCount: 1,
+    });
+    db.exec("INSERT INTO auth_identities VALUES ('better-auth', 'user-1', 'user-2')");
+    assert.deepEqual(await (await read()).json(), {
+      subjectCount: 2, canonicalCount: 1, exactCount: 1, appUserCount: 1,
+    });
+    headers.set('X-Matmetrics-User-Id', 'user-2');
+    assert.equal((await read()).status, 401);
+  } finally {
+    db.close();
+  }
 });
 
 test('worker.fetch rejects a signed request whose user identity was changed', async () => {

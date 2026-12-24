@@ -1,4 +1,6 @@
-export type AuthRateLimitCategory = 'sign-in' | 'registration';
+import { readBoundedBody } from './read-bounded-body';
+
+type AuthRateLimitCategory = 'sign-in' | 'registration';
 
 const SIGN_IN_ENDPOINT_SUFFIXES = [
   '/passkey/generate-authenticate-options',
@@ -47,27 +49,9 @@ async function accountKey(request: Request): Promise<string | null> {
   }
 
   try {
-    const body = request.clone().body;
-    if (!body) return null;
-    const reader = body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_SIGN_IN_BODY_BYTES) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    if (!request.body) return null;
+    const bytes = await readBoundedBody(request.clone().body, MAX_SIGN_IN_BODY_BYTES);
+    if (!bytes) return null;
     const value: unknown = JSON.parse(
       new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     );
@@ -131,3 +115,4 @@ export async function applyRateLimit(
     );
   }
 }
+

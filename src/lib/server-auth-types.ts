@@ -7,4 +7,10 @@ export type AuthenticatedPrincipal = {
   email: string | null;
   displayName: string | null;
   emailVerified: boolean;
+  /** Present only after the server gate verifies the enrolled account mapping. */
+  oneAccountRoute?: {
+    application: 'matmetrics' | 'matport';
+    writer: 'matmetrics' | 'matport';
+    session: 'matmetrics' | 'matport';
+  };
 };

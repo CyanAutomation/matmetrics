@@ -504,6 +504,16 @@ const worker: ExportedHandler<Env, { id: string }> = {
     const identity = await authenticate(request, env, body);
     if (identity instanceof Response) return identity;
     const pathname = new URL(request.url).pathname;
+    if (pathname === '/v1/identity-route-mapping' && request.method === 'GET') {
+      const counts = await env.DB.prepare(`
+        SELECT
+          (SELECT count(*) FROM auth_identities WHERE provider = 'better-auth' AND provider_subject = ?) AS subjectCount,
+          (SELECT count(*) FROM auth_identities WHERE provider = 'better-auth' AND app_user_id = ?) AS canonicalCount,
+          (SELECT count(*) FROM auth_identities WHERE provider = 'better-auth' AND provider_subject = ? AND app_user_id = ?) AS exactCount,
+          (SELECT count(*) FROM app_users WHERE id = ?) AS appUserCount
+      `).bind(identity.userId, identity.userId, identity.userId, identity.userId, identity.userId).first();
+      return json(counts);
+    }
     if (pathname.startsWith('/v1/background-jobs'))
       return handleBackgroundJobs(
         request,

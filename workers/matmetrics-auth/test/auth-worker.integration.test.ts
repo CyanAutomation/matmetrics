@@ -114,6 +114,67 @@ async function passkeyCount(userId: string): Promise<number> {
 }
 
 describe('MatMetrics auth Worker integration', () => {
+  it('reports invalid writer configuration as unavailable', async () => {
+    const previousMode = env.MATPORT_ONE_ACCOUNT_GATE_MODE;
+    const previousId = env.MATPORT_GATE_CANONICAL_ID;
+    try {
+      for (const [mode, id] of [['enabled', 'synthetic'], ['pilot', ''], ['rollback', 'invalid id']]) {
+        env.MATPORT_ONE_ACCOUNT_GATE_MODE = mode;
+        env.MATPORT_GATE_CANONICAL_ID = id;
+        const response = await workerFetch(authRequest('/get-session'));
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ code: 'IDENTITY_ROUTE_UNAVAILABLE' });
+      }
+      env.MATPORT_ONE_ACCOUNT_GATE_MODE = 'off';
+      expect((await workerFetch(authRequest('/get-session'))).status).toBe(200);
+    } finally {
+      if (previousMode === undefined) delete env.MATPORT_ONE_ACCOUNT_GATE_MODE;
+      else env.MATPORT_ONE_ACCOUNT_GATE_MODE = previousMode;
+      if (previousId === undefined) delete env.MATPORT_GATE_CANONICAL_ID;
+      else env.MATPORT_GATE_CANONICAL_ID = previousId;
+    }
+  });
+
+  it('keeps existing sessions readable but blocks legacy writes for the enrolled account in both modes', async () => {
+    const previousMode = env.MATPORT_ONE_ACCOUNT_GATE_MODE;
+    const previousId = env.MATPORT_GATE_CANONICAL_ID;
+    const pilot = 'writer-pilot-' + crypto.randomUUID();
+    const other = 'writer-other-' + crypto.randomUUID();
+    await createUser(pilot);
+    await createUser(other);
+    const pilotCookie = await createSession(pilot);
+    const otherCookie = await createSession(other);
+    const now = Date.now();
+    await env.DB.prepare('INSERT INTO verification (id,identifier,value,expiresAt,createdAt,updatedAt) VALUES (?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), 'reset-password:old-synthetic-token', pilot, now + 60_000, now, now).run();
+    try {
+      env.MATPORT_GATE_CANONICAL_ID = pilot;
+      for (const mode of ['pilot', 'rollback']) {
+        env.MATPORT_ONE_ACCOUNT_GATE_MODE = mode;
+        const session = await workerFetch(authRequest('/get-session', { cookie: pilotCookie }));
+        expect((await session.json() as { user: { id: string } }).user.id).toBe(pilot);
+        const blocked = await workerFetch(authRequest('/update-user', {
+          method: 'POST', cookie: pilotCookie, body: { name: 'must not write' },
+        }));
+        expect(blocked.status).toBe(409);
+        const reset = await workerFetch(authRequest('/reset-password', {
+          method: 'POST', body: { token: 'old-synthetic-token', newPassword: 'synthetic-password-123' },
+        }));
+        expect(reset.status).toBe(409);
+        const allowed = await workerFetch(authRequest('/update-user', {
+          method: 'POST', cookie: otherCookie, body: { name: 'other updated' },
+        }));
+        expect(allowed.status).toBe(200);
+        const row = await env.DB.prepare('SELECT name FROM user WHERE id = ?').bind(pilot).first<{ name: string }>();
+        expect(row?.name).toBe(pilot);
+      }
+    } finally {
+      if (previousMode === undefined) delete env.MATPORT_ONE_ACCOUNT_GATE_MODE;
+      else env.MATPORT_ONE_ACCOUNT_GATE_MODE = previousMode;
+      if (previousId === undefined) delete env.MATPORT_GATE_CANONICAL_ID;
+      else env.MATPORT_GATE_CANONICAL_ID = previousId;
+    }
+  });
   it('returns one generic unavailable response when email delivery is not configured', async () => {
     const previousApiKey = env.RESEND_API_KEY;
     const previousSender = env.MATMETRICS_AUTH_EMAIL_FROM;

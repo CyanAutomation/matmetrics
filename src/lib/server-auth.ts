@@ -5,8 +5,8 @@ import {
   AuthVerificationUnavailableError,
 } from './server-auth-errors';
 import type { AuthenticatedPrincipal } from './server-auth-types';
+import { applyOneAccountRoute } from './one-account-route.server';
 
-export type { AuthenticatedPrincipal } from './server-auth-types';
 
 function getBearerToken(request: NextRequest): string | null {
   const authorization = request.headers.get('authorization');
@@ -113,7 +113,10 @@ export async function requireAuthenticatedUser(
   }
 
   try {
-    return await verifyToken(token);
+    const user = await applyOneAccountRoute(await verifyToken(token));
+    return user ?? NextResponse.json({ error: 'Identity route could not be verified' }, {
+      status: 403, headers: { 'Cache-Control': 'no-store' },
+    });
   } catch (error) {
     if (error instanceof AuthVerificationUnavailableError) {
       console.error('Authentication verification service is unavailable');
