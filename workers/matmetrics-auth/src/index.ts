@@ -3,6 +3,8 @@ import { isPasskeyRegistrationAllowed } from '../../../src/lib/passkey-policy';
 import { getTrustedAuthOriginConfiguration } from '../../../src/lib/trusted-auth-origins';
 import { auth } from './auth';
 import { hasAuthEmailConfiguration } from './email';
+import { guardLegacyIdentityWrite } from './identity-writer-guard';
+import { readBoundedBody } from './read-bounded-body';
 import {
   applyRateLimit,
   getAuthRateLimitCategory,
@@ -228,29 +230,14 @@ async function issueKeikoToken(request: Request): Promise<Response> {
 
   let bytes: Uint8Array;
   try {
-    if (!request.body) throw new Error('Missing request body');
-    const reader = request.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > 4096) {
-        await reader.cancel().catch(() => {});
-        return Response.json(
-          { code: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds the 4 KiB limit' },
-          { status: 413, headers: NO_STORE_HEADERS }
-        );
-      }
-      chunks.push(value);
+    const bounded = await readBoundedBody(request.body, 4096);
+    if (!bounded) {
+      return Response.json(
+        { code: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds the 4 KiB limit' },
+        { status: 413, headers: NO_STORE_HEADERS }
+      );
     }
-    bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    bytes = bounded;
   } catch {
     return Response.json(
       { code: 'BAD_REQUEST', message: 'Invalid request' },
@@ -389,6 +376,11 @@ export default {
     if (pathname === KEIKO_TOKEN_PATH) {
       return issueKeikoToken(request);
     }
+
+    const writerGuard = await guardLegacyIdentityWrite(request, env, async (headers) =>
+      (await auth.api.getSession({ headers }))?.user?.id
+    );
+    if (writerGuard) return writerGuard;
 
     if (
       request.method === 'POST' &&

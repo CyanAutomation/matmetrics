@@ -3,6 +3,7 @@ import { passkey } from '@better-auth/passkey';
 import { betterAuth } from 'better-auth';
 import { jwt } from 'better-auth/plugins';
 import { queueAuthEmail } from './email';
+import { migratedIdentityId } from './identity-writer-guard';
 import { getTrustedAuthOriginConfiguration } from '../../../src/lib/trusted-auth-origins';
 
 const authOrigins = getTrustedAuthOriginConfiguration(env);
@@ -13,6 +14,21 @@ export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   trustedOrigins: authOrigins.trustedOrigins,
   database: env.DB,
+  databaseHooks: {
+    session: {
+      create: { before: async (session) => {
+        try { return session.userId !== migratedIdentityId(env); } catch { return false; }
+      } },
+    },
+    verification: {
+      create: { before: async (verification) => {
+        try {
+          const id = migratedIdentityId(env);
+          return !id || !verification.identifier.startsWith('reset-password:') || verification.value !== id;
+        } catch { return false; }
+      } },
+    },
+  },
   // Better Auth's generic SQLite introspection reports no tables for the
   // Cloudflare D1 adapter. The versioned D1 migrations and Worker integration
   // suite validate this schema instead.

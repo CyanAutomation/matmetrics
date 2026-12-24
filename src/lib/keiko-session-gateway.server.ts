@@ -27,7 +27,7 @@ const ALLOWED_SCOPES = new Set([
   'github:write',
 ]);
 
-export type KeikoOperation = {
+type KeikoOperation = {
   path: string;
   query?: URLSearchParams;
   method: 'GET' | 'POST' | 'PUT' | 'DELETE';
@@ -69,7 +69,7 @@ function exactOrigin(): string {
   return configured;
 }
 
-function validatedBaseUrl(name: string, allowedWorker: boolean): URL {
+function validatedBaseUrl(name: string, allowedWorker: boolean, hostConfig = 'CLOUDFLARE_AUTH_WORKER_HOST'): URL {
   const value = process.env[name]?.trim();
   if (!value) fail(503, 'Session service is unavailable');
   let url: URL;
@@ -82,7 +82,7 @@ function validatedBaseUrl(name: string, allowedWorker: boolean): URL {
     process.env.NODE_ENV !== 'production' &&
     url.protocol === 'http:' &&
     (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
-  const expectedWorkerHost = process.env.CLOUDFLARE_AUTH_WORKER_HOST?.trim().toLowerCase();
+  const expectedWorkerHost = process.env[hostConfig]?.trim().toLowerCase();
   const validExpectedWorkerHost = Boolean(
     expectedWorkerHost &&
     /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+workers\.dev$/.test(expectedWorkerHost)
@@ -200,6 +200,14 @@ function validateIssuedTokenPayload(
   }
 }
 
+function exchangeWorker(user: AuthenticatedPrincipal, scopes: string[]): URL {
+  if (user.oneAccountRoute?.session !== 'matport') return validatedBaseUrl('CLOUDFLARE_AUTH_WORKER_URL', true);
+  if (scopes.length !== 1 || scopes[0] !== 'sessions:read') {
+    fail(403, 'This MatPort exchange does not grant the requested scope');
+  }
+  return validatedBaseUrl('MATPORT_AUTH_WORKER_URL', true, 'MATPORT_AUTH_WORKER_HOST');
+}
+
 async function issueKeikoToken(
   request: NextRequest,
   user: AuthenticatedPrincipal,
@@ -218,7 +226,7 @@ async function issueKeikoToken(
   }
   const authorization = verifiedMatmetricsBearerHeader(request);
   const cookie = sessionCookieHeader(request);
-  const workerUrl = validatedBaseUrl('CLOUDFLARE_AUTH_WORKER_URL', true);
+  const workerUrl = exchangeWorker(user, scopes);
   const endpoint = new URL('/__internal/keiko-token', workerUrl);
   const timeout = AbortSignal.timeout(5000);
   let response: Response;
