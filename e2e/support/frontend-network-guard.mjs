@@ -1,14 +1,15 @@
 import http from 'node:http';
 import https from 'node:https';
 
-const allowedOrigin = process.env.MATMETRICS_E2E_ALLOWED_HTTP_ORIGIN;
-if (!allowedOrigin) throw new Error('Frontend network guard is not configured');
+const configuredOrigins = process.env.MATMETRICS_E2E_ALLOWED_HTTP_ORIGIN;
+if (!configuredOrigins) throw new Error('Frontend network guard is not configured');
 
-const allowed = new URL(allowedOrigin);
+const allowed = new Set(configuredOrigins.split(',').map((value) => new URL(value.trim()).origin));
+if (allowed.size === 0) throw new Error('Frontend network guard is not configured');
 const originalFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = (input, init) => {
   const raw = input instanceof Request ? input.url : String(input);
-  if (new URL(raw).origin !== allowed.origin) {
+  if (!allowed.has(new URL(raw).origin)) {
     return Promise.reject(new Error('Unexpected outbound request blocked'));
   }
   return originalFetch(input, init);
@@ -31,7 +32,7 @@ for (const httpModule of [http, https]) {
     } catch {
       throw new Error('Unexpected outbound request blocked');
     }
-    if (target.origin !== allowed.origin) {
+    if (!allowed.has(target.origin)) {
       throw new Error('Unexpected outbound request blocked');
     }
     return originalRequest.apply(this, args);
