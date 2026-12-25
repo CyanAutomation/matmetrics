@@ -17,11 +17,15 @@ export default defineConfig({
       const migrations = await readD1Migrations(
         path.resolve(workerRoot, '../matmetrics-data/migrations')
       );
+      const sharedMigrations = await readD1Migrations(
+        path.resolve(workerRoot, 'rehearsal/shared-migrations')
+      );
       return {
         wrangler: { configPath: path.join(workerRoot, 'wrangler.jsonc') },
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,
+            TEST_SHARED_MIGRATIONS: sharedMigrations,
             BETTER_AUTH_SECRET: testAuthSecret,
             RESEND_API_KEY: testResendApiKey,
             MATMETRICS_AUTH_EMAIL_FROM: 'MatMetrics <auth@scheimann.xyz>',

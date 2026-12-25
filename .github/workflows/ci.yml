@@ -127,6 +127,12 @@ jobs:
       - name: Install auth Worker dependencies
         run: npm ci
         working-directory: workers/matmetrics-auth
+      - name: Install Data Worker dependencies for local D1 rehearsal
+        run: npm ci
+        working-directory: workers/matmetrics-data
+      - name: Verify shared rehearsal D1 and fixture policy
+        run: npm run test:rehearsal
+        working-directory: workers/matmetrics-auth
       - name: Install Chromium for the isolated passkey fixture
         run: npx playwright install --with-deps chromium
       - name: Verify MatMetrics passkey continuity in Chromium

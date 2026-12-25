@@ -88,7 +88,8 @@ function classifyKeikoError(response: Response, body: unknown): KeikoHttpError {
 /** A per-request OpenAPI client; credentials and abort behavior stay server-side. */
 export function createKeikoApiClient(
   baseUrl: string,
-  bearerToken: string
+  bearerToken: string,
+  send: typeof fetch = fetch
 ) {
   let responseForFacade: Response | undefined;
   const client = createClient<paths>({
@@ -97,7 +98,7 @@ export function createKeikoApiClient(
     fetch: async (request) => {
       let response: Response;
       try {
-        response = await fetch(request, {
+        response = await send(request, {
           redirect: 'error',
           cache: 'no-store',
           signal: AbortSignal.timeout(10_000),
