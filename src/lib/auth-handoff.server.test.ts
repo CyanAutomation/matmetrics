@@ -34,6 +34,27 @@ function ticketFromCookie(response: Response): string {
   return cookie.split(';', 1)[0]!.slice(cookie.indexOf('=') + 1);
 }
 
+function tamperTicketSignature(ticket: string): string {
+  const separator = ticket.lastIndexOf('.');
+  assert.notEqual(separator, -1);
+  const signature = Buffer.from(ticket.slice(separator + 1), 'base64url');
+  assert.ok(signature.length > 0);
+  signature[0] = signature[0]! ^ 0x01;
+  return `${ticket.slice(0, separator + 1)}${signature.toString('base64url')}`;
+}
+
+test('tampering a 32-byte HMAC changes decoded signature bytes', () => {
+  const ticket = `payload.${Buffer.alloc(32).toString('base64url')}`;
+  const tamperedTicket = tamperTicketSignature(ticket);
+  const signature = ticket.slice(ticket.lastIndexOf('.') + 1);
+  const tamperedSignature = tamperedTicket.slice(tamperedTicket.lastIndexOf('.') + 1);
+
+  assert.notDeepEqual(
+    Buffer.from(tamperedSignature, 'base64url'),
+    Buffer.from(signature, 'base64url'),
+  );
+});
+
 test('the handoff routes only the enrolled identifier to a fixed Worker and keeps the ticket non-authorizing', async () => {
   await withEnv({
     MATPORT_ONE_ACCOUNT_GATE_MODE: 'pilot',
@@ -74,8 +95,7 @@ test('the handoff routes only the enrolled identifier to a fixed Worker and keep
       globalThis.fetch = originalFetch;
     }
 
-    const finalCharacter = selectedBody.ticket.endsWith('A') ? 'B' : 'A';
-    const tamperedTicket = selectedBody.ticket.slice(0, -1) + finalCharacter;
+    const tamperedTicket = tamperTicketSignature(selectedBody.ticket);
     const restored = await restoreAuthHandoff(new NextRequest('https://app.example.test/api/auth/__handoff/restore', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
