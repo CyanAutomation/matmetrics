@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "codex/isolated-passkey-rehearsal-fixtures": false
+      "codex/isolated-passkey-rehearsal-fixtures": false,
+      "codex/shared-d1-rehearsal-20261225": false
     }
   }
 }

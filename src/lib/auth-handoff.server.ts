@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { rehearsalFetch, rehearsalResponseHeaders } from './rehearsal-access.server';
 
 const HANDOFF_COOKIE_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 const HANDOFF_TICKET_LIFETIME_SECONDS = 60 * 60;
@@ -330,6 +331,8 @@ function authWorkerHeaders(request: NextRequest, route: AuthRoute): Headers {
   headers.delete('host');
   headers.delete('content-length');
   headers.delete('cookie');
+  headers.delete('cf-access-client-id');
+  headers.delete('cf-access-client-secret');
   const cookie = upstreamCookie(request, route);
   if (cookie) headers.set('cookie', cookie);
   return headers;
@@ -348,7 +351,7 @@ function authWorkerResponse(
   workerUrl: URL,
   upstream: Response,
 ): Response {
-  const responseHeaders = new Headers(upstream.headers);
+  const responseHeaders = rehearsalResponseHeaders(upstream.headers);
   responseHeaders.set('cache-control', 'no-store');
   const location = rewriteLocation(upstream.headers.get('location'), request, workerUrl);
   if (location) responseHeaders.set('location', location);
@@ -371,7 +374,7 @@ export async function proxyAuthRequest(request: NextRequest): Promise<Response> 
     const workerUrl = workerFor(route);
     const target = authWorkerTarget(request, workerUrl);
     const body = await authWorkerBody(request);
-    const upstream = await fetch(target, {
+    const upstream = await rehearsalFetch(target, {
       method: request.method,
       headers: authWorkerHeaders(request, route),
       ...(body ? { body } : {}),

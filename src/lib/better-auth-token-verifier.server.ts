@@ -1,4 +1,5 @@
-import { createRemoteJWKSet, decodeJwt, jwtVerify, type JWTPayload } from 'jose';
+import { createRemoteJWKSet, customFetch, decodeJwt, jwtVerify, type JWTPayload } from 'jose';
+import { rehearsalFetch } from './rehearsal-access.server';
 import {
   AuthConfigurationError,
   AuthVerificationUnavailableError,
@@ -101,7 +102,9 @@ function getBetterAuthJwks(url: string): ReturnType<typeof createRemoteJWKSet> {
   } catch {
     throw new AuthConfigurationError();
   }
-  const remote = createRemoteJWKSet(parsedUrl);
+  const remote = createRemoteJWKSet(parsedUrl, {
+    [customFetch]: (target, options) => rehearsalFetch(target, options),
+  });
   remoteJwksByUrl.set(url, remote);
   return remote;
 }

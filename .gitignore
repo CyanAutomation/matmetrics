@@ -32,6 +32,7 @@ yarn-error.log*
 .env.production.local
 .dev.vars*
 /workers/matmetrics-auth/rehearsal/worker.mjs
+/workers/matmetrics-auth/rehearsal/shared-app-worker.mjs
 
 # vercel
 .vercel

@@ -1,4 +1,5 @@
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import { createRemoteJWKSet, customFetch, jwtVerify, type JWTPayload } from 'jose';
+import { rehearsalFetch } from './rehearsal-access.server';
 import { NextRequest, NextResponse } from 'next/server';
 import type { AuthenticatedPrincipal } from './server-auth-types';
 import { isKeikoRevision, type SessionSnapshot } from './keiko-session-revision';
@@ -201,7 +202,10 @@ function safeQuery(query: URLSearchParams | undefined): URLSearchParams {
 function getJwks(url: string) {
   const existing = cachedJwks.get(url);
   if (existing) return existing;
-  const remote = createRemoteJWKSet(new URL(url), { timeoutDuration: 5000 });
+  const remote = createRemoteJWKSet(new URL(url), {
+    timeoutDuration: 5000,
+    [customFetch]: (target, options) => rehearsalFetch(target, options),
+  });
   cachedJwks.set(url, remote);
   return remote;
 }
@@ -327,7 +331,7 @@ async function issueKeikoToken(
   const timeout = AbortSignal.timeout(5000);
   let response: Response;
   try {
-    response = await fetch(endpoint, {
+    response = await rehearsalFetch(endpoint, {
       method: 'POST',
       headers: {
         accept: 'application/json',
@@ -410,7 +414,7 @@ export async function forwardSessionRequestToKeiko(
     try {
       const sessionPath = operation.path.match(/^\/v1\/sessions(?:\/([^/]+))?$/);
       if (sessionPath) {
-        const client = createKeikoApiClient(keikoUrl.origin, token);
+        const client = createKeikoApiClient(keikoUrl.origin, token, rehearsalFetch);
         let result: KeikoResponse | undefined;
         if (!sessionPath[1] && operation.method === 'GET') {
           const typedQuery: Record<string, string | number> = Object.fromEntries(query.entries());
@@ -445,7 +449,7 @@ export async function forwardSessionRequestToKeiko(
         });
         if (operation.body !== undefined) headers.set('content-type', 'application/json');
         if (operation.ifMatch) headers.set('if-match', operation.ifMatch);
-        response = await fetch(target, {
+        response = await rehearsalFetch(target, {
           method: operation.method,
           headers,
           ...(operation.body === undefined ? {} : { body: JSON.stringify(operation.body) }),

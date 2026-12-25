@@ -18,7 +18,7 @@
   ],
   "ignorePatterns": ["scripts/__fixtures__/**"],
   "ignoreDependencies": ["react-dom", "tailwindcss-animate"],
-  "dynamicallyLoaded": ["tailwind.config.ts", "postcss.config.ts"],
+  "dynamicallyLoaded": ["tailwind.config.ts", "postcss.config.ts", "workers/matmetrics-auth/rehearsal/shared-app-entry.mjs", "workers/matmetrics-auth/rehearsal/shared-app-fake-resend.mjs"],
   "ignoreExports": [
     {
       "file": "plugins/**/src/index.ts",

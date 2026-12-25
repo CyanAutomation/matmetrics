@@ -1,4 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
+import { rehearsalFetch } from './rehearsal-access.server';
 
 const SIGNATURE_VERSION = 'v2';
 export const DATA_WORKER_REQUEST_TIMEOUT_MS = 8_000;
@@ -99,7 +100,7 @@ export async function requestDataWorker<T>(
   let response: Response;
 
   try {
-    response = await fetch(url, {
+    response = await rehearsalFetch(url, {
       method: options.method,
       headers: {
         Authorization: `Bearer ${createDataWorkerSignature(
