@@ -74,13 +74,85 @@ test('the handoff routes only the enrolled identifier to a fixed Worker and keep
       globalThis.fetch = originalFetch;
     }
 
-    const tamperedTicket = selectedBody.ticket.slice(0, -1) + 'A';
+    const finalCharacter = selectedBody.ticket.endsWith('A') ? 'B' : 'A';
+    const tamperedTicket = selectedBody.ticket.slice(0, -1) + finalCharacter;
     const restored = await restoreAuthHandoff(new NextRequest('https://app.example.test/api/auth/__handoff/restore', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ticket: tamperedTicket }),
     }));
     assert.equal(restored.status, 401);
+  });
+});
+
+test('the same-origin sign-in POST preserves method, path, and origin for legacy and enrolled routing', async () => {
+  const appOrigin = 'https://matport-gate-rehearsal-20261224.vercel.app';
+  const legacyWorker = 'https://matport-gate-legacy-20261224.example.workers.dev';
+  const pilotWorker = 'https://matport-gate-identity-20261224.example.workers.dev';
+  await withEnv({
+    MATPORT_ONE_ACCOUNT_GATE_MODE: 'pilot',
+    MATPORT_GATE_SIGNIN_IDENTIFIER: 'synthetic-pilot@example.test',
+    MATMETRICS_AUTH_HANDOFF_SECRET: 'synthetic-only-handoff-secret-0123456789',
+    MATMETRICS_AUTH_FRONTEND_ORIGIN: appOrigin,
+    CLOUDFLARE_AUTH_WORKER_URL: legacyWorker,
+    CLOUDFLARE_AUTH_WORKER_HOST: 'matport-gate-legacy-20261224.example.workers.dev',
+    MATPORT_AUTH_WORKER_URL: pilotWorker,
+    MATPORT_AUTH_WORKER_HOST: 'matport-gate-identity-20261224.example.workers.dev',
+    NODE_ENV: 'test',
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    const upstreamRequests: Array<{ url: string; method: string; headers: Headers; body: string }> = [];
+    globalThis.fetch = async (input, init) => {
+      upstreamRequests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        headers: new Headers(init?.headers),
+        body: init?.body instanceof ArrayBuffer
+          ? new TextDecoder().decode(init.body)
+          : typeof init?.body === 'string' ? init.body : '',
+      });
+      return Response.json({ ok: true });
+    };
+    try {
+      for (const [identifier, expectedWorker] of [
+        ['synthetic-canary@example.test', legacyWorker],
+        ['synthetic-pilot@example.test', pilotWorker],
+      ]) {
+        const selected = await selectAuthHandoff(new NextRequest(`${appOrigin}/api/auth/__handoff`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: appOrigin,
+            'sec-fetch-site': 'same-origin',
+          },
+          body: JSON.stringify({ identifier }),
+        }));
+        assert.equal(selected.status, 200);
+        const routeTicket = ticketFromCookie(selected);
+        const body = JSON.stringify({ email: identifier, password: 'synthetic-password-only' });
+        const response = await proxyAuthRequest(new NextRequest(`${appOrigin}/api/auth/sign-in/email`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: appOrigin,
+            'sec-fetch-site': 'same-origin',
+            cookie: `__Secure-mm-auth-route=${routeTicket}`,
+          },
+          body,
+        }));
+        const upstream = upstreamRequests.at(-1);
+
+        assert.equal(response.status, 200);
+        assert.equal(upstream?.url, `${expectedWorker}/api/auth/sign-in/email`);
+        assert.equal(upstream?.method, 'POST');
+        assert.equal(upstream?.headers.get('origin') === appOrigin, true, 'the exact app Origin is forwarded');
+        assert.equal(upstream?.headers.get('sec-fetch-site'), 'same-origin');
+        assert.equal(upstream?.headers.get('content-type'), 'application/json');
+        assert.equal(upstream?.body === body, true, 'the JSON sign-in payload is forwarded without logging it');
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 
