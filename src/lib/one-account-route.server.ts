@@ -105,23 +105,21 @@ function readOneAccountMapping(canonicalId: string): Promise<MappingCounts> {
 
 /** Convert a principal returned by the existing verifier into gate evidence. */
 function verifiedRouteIdentity(
-  principal: AuthenticatedPrincipal, verifiedIssuer: string,
+  principal: AuthenticatedPrincipal,
 ): VerifiedRouteIdentity | null {
-  if (principal.provider !== 'better-auth') return null;
-  return { issuer: verifiedIssuer, subject: principal.userId, canonicalId: principal.appUserId };
+  if (principal.provider !== 'better-auth' || !principal.verifiedIssuer) return null;
+  return { issuer: principal.verifiedIssuer, subject: principal.userId, canonicalId: principal.appUserId };
 }
 
 export async function applyOneAccountRoute(user: AuthenticatedPrincipal): Promise<AuthenticatedPrincipal | null> {
   if ((process.env.MATPORT_ONE_ACCOUNT_GATE_MODE ?? 'off') === 'off') return user;
   const config = gateConfig(process.env);
-  const issuer = process.env.MATMETRICS_AUTH_ISSUER?.trim();
+  const issuer = user.verifiedIssuer;
   if (!config || !issuer || (issuer !== config.legacy && issuer !== config.pilot)) {
     console.error('Invalid MatPort one-account routing configuration');
     throw new AuthConfigurationError();
   }
-  // The existing verifier accepts only its configured issuer. No additional
-  // issuer is trusted by enabling the routing policy.
-  const identity = verifiedRouteIdentity(user, issuer);
+  const identity = verifiedRouteIdentity(user);
   const decision = identity && await decideOneAccountRoute(identity, 'application', readOneAccountMapping);
   if (!decision || decision.kind === 'deny') return null;
   const { application, writer, session } = decision;

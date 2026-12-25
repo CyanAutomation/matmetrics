@@ -36,8 +36,8 @@ const auth = {
   isConfigured: true,
   betterAuthConfigured: true,
   emailPasswordSignupEnabled: true,
-  signInWithPasskey: async () => {
-    calls.push(['passkey']);
+  signInWithPasskey: async (email: string) => {
+    calls.push(['passkey', email]);
     if (passkeyFailure) throw passkeyFailure;
   },
   signInWithEmail: async (email: string, password: string) => {
@@ -131,7 +131,7 @@ test('cancelled passkey sign-in stays quiet and leaves email fallback available'
   fireEvent.click(screen.getByRole('button', { name: 'Use a passkey' }));
 
   await waitFor(() => {
-    assert.deepEqual(calls, [['passkey']]);
+    assert.deepEqual(calls, [['passkey', '']]);
     assert.equal(
       (screen.getByRole('button', {
         name: 'Use a passkey',
@@ -155,11 +155,20 @@ test('cancelled passkey sign-in stays quiet and leaves email fallback available'
 
   await waitFor(() => {
     assert.deepEqual(calls, [
-      ['passkey'],
+      ['passkey', ''],
       ['sign-in', 'synthetic@example.test', 'synthetic-passphrase-123'],
     ]);
   });
   assert.equal(continued, 1);
+});
+
+test('passkey sign-in uses the entered identifier as a routing hint', async () => {
+  renderSignInScreen();
+  fireEvent.change(screen.getByLabelText('Email'), {
+    target: { value: 'pilot@example.test' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Use a passkey' }));
+  await waitFor(() => assert.deepEqual(calls, [['passkey', 'pilot@example.test']]));
 });
 
 test('unavailable passkeys give clear email fallback guidance and reset the action', async () => {

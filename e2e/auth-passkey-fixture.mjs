@@ -270,12 +270,14 @@ export async function startAuthPasskeyFixture() {
     const frontendEnv = {
       ...process.env,
       CLOUDFLARE_AUTH_WORKER_URL: authWorkerUrl,
+      MATMETRICS_AUTH_FRONTEND_ORIGIN: APP_ORIGIN,
       NEXT_PUBLIC_BETTER_AUTH_ENABLED: 'true',
       NEXT_PUBLIC_EMAIL_PASSWORD_SIGNUP_ENABLED: 'true',
       NEXT_PUBLIC_PASSKEY_ENROLMENT_ENABLED: 'true',
       NEXT_TELEMETRY_DISABLED: '1',
       SENTRY_DSN: '',
       MATMETRICS_E2E_ALLOWED_HTTP_ORIGIN: authWorkerUrl,
+      MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER: 'true',
       WRANGLER_SEND_METRICS: 'false',
     };
     await mkdir(appRoot, { recursive: true });

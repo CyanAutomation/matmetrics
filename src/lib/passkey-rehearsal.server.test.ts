@@ -4,6 +4,7 @@ import test from 'node:test';
 import { NextRequest } from 'next/server';
 import { GET, HEAD, POST, PUT } from '../app/api/[...path]/route';
 import { proxyPasskeyRehearsal, rehearsalOrigin } from './passkey-rehearsal.server.ts';
+import { proxyAuthRequest } from './auth-handoff.server.ts';
 
 const now = Date.UTC(2026, 11, 15, 19);
 const token = 'a'.repeat(48);
@@ -137,26 +138,35 @@ test('reports an unauthenticated session without exposing an account ID', async 
   assert.deepEqual(await response.json(), { accountId: null });
 });
 
-test('keeps the existing normal /api/auth rewrite unchanged', async () => {
+test('keeps normal auth routing in the shared API handler without a static rewrite', async () => {
   const prior = process.env.CLOUDFLARE_AUTH_WORKER_URL;
+  const priorHost = process.env.CLOUDFLARE_AUTH_WORKER_HOST;
+  const priorNodeEnv = process.env.NODE_ENV;
+  const originalFetch = globalThis.fetch;
   try {
     process.env.CLOUDFLARE_AUTH_WORKER_URL = 'https://matmetrics-auth.example.workers.dev/';
+    process.env.CLOUDFLARE_AUTH_WORKER_HOST = 'matmetrics-auth.example.workers.dev';
+    Reflect.set(process.env, 'NODE_ENV', 'test');
     const { default: config } = await import('../../next.config.ts');
-    if (typeof config.rewrites !== 'function') throw new Error('The normal auth rewrite is missing');
-    const rewrites = await config.rewrites();
-    if (Array.isArray(rewrites)) throw new Error('Expected the configured rewrite phases');
-    assert.deepEqual(rewrites.beforeFiles, [{
-      source: '/api/auth/:path*',
-      destination: 'https://matmetrics-auth.example.workers.dev/api/auth/:path*',
-    }]);
-    assert.deepEqual(rewrites.afterFiles, []);
-    assert.deepEqual(rewrites.fallback, []);
+    assert.equal(config.rewrites, undefined, 'auth routing is owned by the shared API handler');
 
-    const normalAuthRequest = new Request(`${rehearsalOrigin}/api/auth/get-session`);
-    assert.equal((await proxyPasskeyRehearsal(normalAuthRequest, env, uncalled, now)).status, 404);
+    let seenUrl = '';
+    globalThis.fetch = async (input) => {
+      seenUrl = String(input);
+      return new Response('ok');
+    };
+    const normalAuthRequest = new NextRequest(`${rehearsalOrigin}/api/auth/get-session`);
+    const response = await proxyAuthRequest(normalAuthRequest);
+    assert.equal(response.status, 200);
+    assert.equal(seenUrl, 'https://matmetrics-auth.example.workers.dev/api/auth/get-session');
   } finally {
+    globalThis.fetch = originalFetch;
     if (prior === undefined) delete process.env.CLOUDFLARE_AUTH_WORKER_URL;
     else process.env.CLOUDFLARE_AUTH_WORKER_URL = prior;
+    if (priorHost === undefined) delete process.env.CLOUDFLARE_AUTH_WORKER_HOST;
+    else process.env.CLOUDFLARE_AUTH_WORKER_HOST = priorHost;
+    if (priorNodeEnv === undefined) Reflect.deleteProperty(process.env, 'NODE_ENV');
+    else Reflect.set(process.env, 'NODE_ENV', priorNodeEnv);
   }
 });
 

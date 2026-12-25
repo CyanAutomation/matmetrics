@@ -154,6 +154,11 @@ Important credential sources:
 | `MATMETRICS_AUTH_ISSUER` | Public MatMetrics frontend origin used by Better Auth JWTs |
 | `MATMETRICS_AUTH_AUDIENCE` | Better Auth JWT audience; defaults to `matmetrics-api` |
 | `MATMETRICS_AUTH_FRONTEND_ORIGIN` | Exact MatMetrics origin used to validate the session-cookie exchange |
+| `MATPORT_ONE_ACCOUNT_GATE_MODE` | Server-only one-account gate; defaults to `off` |
+| `MATPORT_GATE_SIGNIN_IDENTIFIER` | Server-only enrolled sign-in routing hint; never an authorization credential |
+| `MATPORT_GATE_LEGACY_ISSUER`, `MATPORT_GATE_ISSUER`, `MATPORT_AUTH_JWKS_URL` | Exact legacy and MatPort verifier configuration for a reviewed pilot |
+| `MATPORT_AUTH_WORKER_URL`, `MATPORT_AUTH_WORKER_HOST` | Fixed MatPort auth Worker destination for server-side proxying |
+| `MATMETRICS_AUTH_HANDOFF_SECRET` | Server-only HMAC key for signed auth-route handoff tickets |
 | `KEIKO_IDEMPOTENT_CREATE_ENABLED` | Server-only switch for Keiko creates; keep `false` until the active Keiko Worker supports the pinned idempotency contract |
 | `KEIKO_API_BASE_URL` | Server-only Keiko Worker/API origin |
 | `KEIKO_SESSION_CUTOVER_USER_IDS` | Server-only comma-separated Better Auth user IDs routed to Keiko |
@@ -176,7 +181,8 @@ Important credential sources:
 - To smoke-test the JEV request with the Vercel Production environment without writing secrets to a local env file, run `vercel env run -e production -- npm run smoke:jev`. This makes one JEV request with synthetic training text and prints only the assessment summary or a safe error code/status.
 - JEV category thresholds can be evaluated against labeled outcomes without storing session text; see [JEV threshold evaluation](docs/jev-evaluation.md).
 - `CLOUDFLARE_DATA_WORKER_URL` and `MATMETRICS_INTERNAL_API_SECRET` enable D1-backed preferences and per-user plugin overrides. See [the D1 migration guide](docs/cloudflare-d1-migration.md).
-- `CLOUDFLARE_AUTH_WORKER_URL`, `MATMETRICS_AUTH_JWKS_URL`, `MATMETRICS_AUTH_ISSUER`, and `MATMETRICS_AUTH_AUDIENCE` connect Next.js and Go to the Better Auth Worker. `CLOUDFLARE_AUTH_WORKER_HOST` is a non-secret exact-host check used by the server-side Keiko session-cookie exchange when it calls a remote `*.workers.dev` auth Worker; local `http://localhost` Worker URLs do not need it. Set `NEXT_PUBLIC_BETTER_AUTH_ENABLED=true` when the Worker and same-origin rewrite are ready. Password signup is gated by `NEXT_PUBLIC_EMAIL_PASSWORD_SIGNUP_ENABLED` and Worker `MATMETRICS_EMAIL_PASSWORD_SIGNUP_ENABLED`; both default off. Passkey enrollment requires an authenticated session and is controlled by `NEXT_PUBLIC_PASSKEY_ENROLMENT_ENABLED` and Worker `MATMETRICS_PASSKEY_ENROLMENT_ENABLED`. Keep `BETTER_AUTH_SECRET` and `RESEND_API_KEY` only in Cloudflare. Configure the verified sender with `MATMETRICS_AUTH_EMAIL_FROM`. See [the auth setup guide](docs/better-auth-passkey-migration.md).
+- `CLOUDFLARE_AUTH_WORKER_URL`, `MATMETRICS_AUTH_JWKS_URL`, `MATMETRICS_AUTH_ISSUER`, and `MATMETRICS_AUTH_AUDIENCE` connect Next.js and Go to the Better Auth Worker. `CLOUDFLARE_AUTH_WORKER_HOST` is a non-secret exact-host check used by the server-side Keiko session-cookie exchange when it calls a remote `*.workers.dev` auth Worker; local `http://localhost` Worker URLs do not need it. The shared Next.js API handler proxies same-origin `/api/auth/*` requests. Set `NEXT_PUBLIC_BETTER_AUTH_ENABLED=true` when the Worker and proxy are ready. Password signup is gated by `NEXT_PUBLIC_EMAIL_PASSWORD_SIGNUP_ENABLED` and Worker `MATMETRICS_EMAIL_PASSWORD_SIGNUP_ENABLED`; both default off. Passkey enrollment requires an authenticated session and is controlled by `NEXT_PUBLIC_PASSKEY_ENROLMENT_ENABLED` and Worker `MATMETRICS_PASSKEY_ENROLMENT_ENABLED`. Keep `BETTER_AUTH_SECRET` and `RESEND_API_KEY` only in Cloudflare. Configure the verified sender with `MATMETRICS_AUTH_EMAIL_FROM`. See [the auth setup guide](docs/better-auth-passkey-migration.md).
+- The MatPort one-account issuer handoff is default-off. Its issuer/JWKS pairs, `matmetrics-api` and `keiko-dojo-api` audiences, signed server-only route ticket, legacy writer guard, and recovery/session requirements are documented in the [issuer and handoff contract](https://github.com/CyanAutomation/matport/blob/5f8083ba1ce479d042a5a4fc23a132132b173a5b/docs/issuer-jwks-audience-handoff-contract.md). A submitted email may only route a sign-in attempt to the fixed Worker; MatPort still verifies the credential, and email text never authorizes access. Do not use a client flag or unverified email claim as trust. `MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER` is for the synthetic browser E2E only and must not be set in production.
 - For accounts in `KEIKO_SESSION_CUTOVER_USER_IDS`, session API routes first verify the existing `matmetrics-api` bearer token, then exchange only the configured Better Auth session cookie with the fixed `CLOUDFLARE_AUTH_WORKER_URL`. The Auth Worker independently verifies that bearer token and checks both its user ID and its Better Auth session user against the expected identity before issuing a five-minute `keiko-dojo-api` token. The bearer token is sent only to the trusted Auth Worker and is never forwarded to Keiko. Set `MATMETRICS_AUTH_FRONTEND_ORIGIN` to the exact origin and `KEIKO_API_BASE_URL` to the Keiko origin. The internal issuance endpoint is outside `/api/auth/*`, so the browser rewrite cannot expose its token response. Do not put these settings under `NEXT_PUBLIC_*`.
 - Before enabling a user in the cutover allowlist, run `npm run test:keiko:import` and the importer in dry-run mode. Configure `MATMETRICS_API_BASE_URL`, `MATMETRICS_BEARER_TOKEN`, and the single `BETTER_AUTH_SESSION_COOKIE` along with the auth and Keiko server settings. Run `node --import tsx scripts/import-keiko-sessions.ts` to compare Markdown sessions with Keiko; add `--apply` only after reviewing counts and mismatches. Apply mode spaces writes three seconds apart to stay below the Auth Worker's token-exchange limit. Keep the Markdown source for rollback.
 - `MATMETRICS_BACKGROUND_EXECUTOR_URL` and `MATMETRICS_BACKGROUND_EXECUTOR_SECRET` enable the Cloudflare Queues background-job executor: the Worker posts background jobs to the URL, and the secret authorizes `POST` calls to `/api/internal/background-jobs/execute`.
@@ -216,7 +222,11 @@ passkey and use the emailed password-reset link to set their first password.
 Passkeys remain available as an additional sign-in method on the same account.
 
 The Cloudflare auth Worker owns Better Auth and the existing D1 auth tables.
-Next.js exposes it through a same-origin `/api/auth/*` rewrite. Better Auth
+Next.js exposes it through a same-origin `/api/auth/*` proxy in the shared API
+handler. With the one-account gate default-off, the proxy uses the existing
+fixed Auth Worker. A reviewed pilot may route the enrolled sign-in identifier
+to a separately fixed MatPort Worker using a server-signed handoff ticket;
+the identifier is a routing hint only and cannot authorize the account. Better Auth
 sends verification and password-reset links through Resend using the Worker
 secret `RESEND_API_KEY` and verified sender `MATMETRICS_AUTH_EMAIL_FROM` (for
 example `MatMetrics <auth@scheimann.xyz>`). The Worker uses `waitUntil` for
@@ -240,7 +250,7 @@ Cloudflare environment:
 - `MATMETRICS_AUTH_SIGNIN_ENABLED=true` and `MATMETRICS_PASSKEY_ENROLMENT_ENABLED=true`
 - The exact frontend origin, RP ID, JWT issuer, and audience
 
-After deploying the Worker and rewrite, use the reset email for an existing
+After deploying the Worker and proxy, use the reset email for an existing
 passkey account to set its first password. Better Auth preserves that account's
 user ID, passkeys, preferences, and data ownership, and revokes its active
 sessions after a password reset.
@@ -316,7 +326,7 @@ workers/
 
 The Next.js catch-all route registers API handler modules under `src/app/api/`.
 The auth Worker hosts Better Auth and is exposed to the frontend through the
-same-origin `/api/auth/*` rewrite. The data Worker owns D1 migrations and serves
+same-origin `/api/auth/*` proxy in the shared API handler. The data Worker owns D1 migrations and serves
 the D1-backed data features. Go CLI and API code share session and storage
 logic in `internal/`.
 

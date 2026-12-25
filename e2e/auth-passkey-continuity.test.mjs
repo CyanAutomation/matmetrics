@@ -19,6 +19,9 @@ before(async () => {
   fixture = await startAuthPasskeyFixture();
   browser = await chromium.launch({
     headless: true,
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE }
+      : {}),
     args: [
       '--host-resolver-rules=MAP * ~NOTFOUND',
       '--disable-background-networking',
@@ -180,7 +183,8 @@ async function goToApp(page) {
   const state = await page.evaluate(() => ({ origin: location.origin, secure: isSecureContext }));
   assert.equal(state.origin, APP_ORIGIN, 'browser uses the configured MatMetrics origin');
   assert.equal(state.secure, true, 'configured MatMetrics origin is a secure WebAuthn context');
-  await page.waitForTimeout(1_000);
+  await page.getByRole('button', { name: 'Open account menu' })
+    .waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
   const ui = await page.evaluate(() => ({
     loading: document.body.innerText.includes('Loading your workspace...'),
     hasMain: Boolean(document.querySelector('main')),
@@ -242,6 +246,24 @@ async function waitForSignedOut(page, timeoutMs = 15_000) {
   throw new Error('Auth Worker kept a session that should be invalid');
 }
 
+async function waitForPasswordResetForm(page, resetLink) {
+  try {
+    await page.getByRole('heading', { name: 'Set a new password' }).waitFor({ state: 'visible' });
+  } catch {
+    const pageState = await page.evaluate(() => ({
+      path: location.pathname,
+      queryKeys: [...new URLSearchParams(location.search).keys()],
+      title: document.title,
+      body: document.body.innerText.slice(0, 180),
+    }));
+    const auth = [...fixture.metrics.authStatuses]
+      .map(([key, values]) => `${key}=${values.join(',')}`)
+      .join(';') || 'none';
+    const resetUrl = new URL(resetLink);
+    throw new Error(`Password recovery page did not render (reset-path=${resetUrl.pathname}, reset-query=${[...resetUrl.searchParams.keys()].join(',') || 'none'}, path=${pageState.path}, query=${pageState.queryKeys.join(',') || 'none'}, title=${pageState.title || 'none'}, text=${pageState.body || 'none'}, auth=${auth}, client-errors=${fixture.metrics.clientErrorNames.join(',') || 'none'})`);
+  }
+}
+
 async function emailPasswordSignIn(page, email, password) {
   await openSignIn(page);
   await page.getByLabel('Email').fill(email);
@@ -295,6 +317,7 @@ test('preserves the account and both passkeys through verified-email recovery', 
     const pathOnly = new URL(setup.page.url()).pathname;
     throw new Error(`Could not follow the synthetic verification email (page=${pathOnly}, requests=${fixture.metrics.browserResponses.slice(-8).join(';') || 'none'}, redirects=${fixture.metrics.redirectTargets.slice(-8).join(';') || 'none'}, redirect-adapters=${fixture.metrics.adaptedRedirectCount}, wrong-origin-redirects=${fixture.metrics.wrongOriginRedirects.join(';') || 'none'}, failures=${fixture.metrics.failedNavigations.slice(-8).join(';') || 'none'}, auth=${[...fixture.metrics.authStatuses].map(([key, values]) => `${key}=${values.join(',')}`).join(';') || 'none'}, proxy-failures=${fixture.metrics.localProxyFailures.join(';') || 'none'})`);
   }
+  await goToApp(setup.page);
   await emailPasswordSignIn(setup.page, email, initialPassword);
   const originalAccountSession = await waitForSession(setup.page);
   const accountId = originalAccountSession.user.id;
@@ -358,7 +381,7 @@ test('preserves the account and both passkeys through verified-email recovery', 
   await recovery.page.goto(resetLink, { waitUntil: 'domcontentloaded' }).catch(() => {
     throw new Error('Could not follow the synthetic password recovery email');
   });
-  await recovery.page.getByRole('heading', { name: 'Set a new password' }).waitFor({ state: 'visible' });
+  await waitForPasswordResetForm(recovery.page, resetLink);
   await recovery.page.getByLabel('New password').fill(recoveredPassword);
   await recovery.page.getByLabel('Confirm password').fill(recoveredPassword);
   await recovery.page.getByRole('button', { name: 'Update password', exact: true }).click();

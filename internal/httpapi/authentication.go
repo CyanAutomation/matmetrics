@@ -142,9 +142,13 @@ func tokenAlgorithm(raw string) (string, error) {
 }
 
 type betterAuthConfig struct {
-	JWKSURL  string
-	Issuer   string
-	Audience string
+	PilotEnabled     bool
+	JWKSURL          string
+	Issuer           string
+	Audience         string
+	PilotJWKSURL     string
+	PilotIssuer      string
+	PilotCanonicalID string
 }
 
 type betterAuthTokenClaims struct {
@@ -153,9 +157,11 @@ type betterAuthTokenClaims struct {
 }
 
 type betterAuthVerifier struct {
-	config  betterAuthConfig
-	keyfunc keyfunc.Keyfunc
-	health  *jwksHealth
+	config       betterAuthConfig
+	keyfunc      keyfunc.Keyfunc
+	health       *jwksHealth
+	pilotKeyfunc keyfunc.Keyfunc
+	pilotHealth  *jwksHealth
 }
 
 type jwksHealth struct {
@@ -230,7 +236,7 @@ func betterAuthConfigFromEnv() (betterAuthConfig, error) {
 		Issuer:   strings.TrimSpace(os.Getenv("MATMETRICS_AUTH_ISSUER")),
 		Audience: strings.TrimSpace(os.Getenv("MATMETRICS_AUTH_AUDIENCE")),
 	}
-	if config.JWKSURL == "" || config.Issuer == "" || config.Audience == "" {
+	if config.JWKSURL == "" || config.Issuer == "" || config.Audience != "matmetrics-api" {
 		return betterAuthConfig{}, errAuthConfiguration
 	}
 	if err := validateServiceURL(config.JWKSURL, true); err != nil {
@@ -242,7 +248,81 @@ func betterAuthConfigFromEnv() (betterAuthConfig, error) {
 	if !sameServiceOrigin(config.JWKSURL, config.Issuer) {
 		return betterAuthConfig{}, fmt.Errorf("%w: Better Auth JWKS URL must share the issuer origin", errAuthConfiguration)
 	}
+	mode := strings.TrimSpace(os.Getenv("MATPORT_ONE_ACCOUNT_GATE_MODE"))
+	if mode == "" {
+		mode = "off"
+	}
+	if mode != "off" && mode != "pilot" && mode != "rollback" {
+		return betterAuthConfig{}, fmt.Errorf("%w: invalid MatPort one-account gate mode", errAuthConfiguration)
+	}
+	if mode == "pilot" || mode == "rollback" {
+		if strings.TrimSpace(os.Getenv("MATPORT_GATE_LEGACY_ISSUER")) != config.Issuer {
+			return betterAuthConfig{}, fmt.Errorf("%w: MatPort legacy issuer does not match the Better Auth issuer", errAuthConfiguration)
+		}
+		config.PilotEnabled = true
+		config.PilotJWKSURL = strings.TrimSpace(os.Getenv("MATPORT_AUTH_JWKS_URL"))
+		config.PilotIssuer = strings.TrimSpace(os.Getenv("MATPORT_GATE_ISSUER"))
+		config.PilotCanonicalID = strings.TrimSpace(os.Getenv("MATPORT_GATE_CANONICAL_ID"))
+	}
+	if err := validatePilotConfig(config); err != nil {
+		return betterAuthConfig{}, err
+	}
 	return config, nil
+}
+
+func validatePilotConfig(config betterAuthConfig) error {
+	if !config.PilotEnabled {
+		return nil
+	}
+	if config.PilotJWKSURL == "" || config.PilotIssuer == "" || config.PilotCanonicalID == "" ||
+		config.PilotIssuer == config.Issuer || config.Audience != "matmetrics-api" ||
+		!validCanonicalID(config.PilotCanonicalID) {
+		return fmt.Errorf("%w: invalid MatPort pilot issuer configuration", errAuthConfiguration)
+	}
+	if err := validatePilotIssuer(config.PilotIssuer); err != nil {
+		return fmt.Errorf("%w: invalid MatPort pilot issuer", errAuthConfiguration)
+	}
+	if err := validateServiceURL(config.PilotJWKSURL, true); err != nil ||
+		!sameServiceOrigin(config.PilotJWKSURL, config.PilotIssuer) {
+		return fmt.Errorf("%w: MatPort JWKS URL must share the pilot issuer origin", errAuthConfiguration)
+	}
+	pilotURL, err := url.Parse(config.PilotJWKSURL)
+	if err != nil || pilotURL.Path != "/api/auth/jwks" {
+		return fmt.Errorf("%w: invalid MatPort JWKS endpoint", errAuthConfiguration)
+	}
+	return nil
+}
+
+func validCanonicalID(value string) bool {
+	if value == "" || len(value) > 255 {
+		return false
+	}
+	for _, char := range value {
+		if !(char >= 'a' && char <= 'z') && !(char >= 'A' && char <= 'Z') &&
+			!(char >= '0' && char <= '9') && char != '_' && char != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func validatePilotIssuer(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		parsed.Path != "" && parsed.Path != "/" || parsed.String() != raw {
+		return errors.New("issuer is not an exact origin")
+	}
+	if parsed.Scheme == "https" {
+		return nil
+	}
+	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) || !localAuthHTTPAllowed() {
+		return errors.New("issuer must use HTTPS")
+	}
+	return nil
+}
+
+func localAuthHTTPAllowed() bool {
+	return os.Getenv("NODE_ENV") == "test" || os.Getenv("MATMETRICS_E2E_ALLOW_LOCAL_AUTH_ISSUER") == "true"
 }
 
 func sameServiceOrigin(first, second string) bool {
@@ -264,7 +344,7 @@ func validateServiceURL(raw string, allowPath bool) error {
 	if parsed.Scheme == "https" {
 		return nil
 	}
-	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) {
+	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) || !localAuthHTTPAllowed() {
 		return errors.New("service URL must use HTTPS")
 	}
 	return nil
@@ -280,6 +360,30 @@ func isLoopbackHost(host string) bool {
 }
 
 func newBetterAuthVerifier(ctx context.Context, config betterAuthConfig, transport http.RoundTripper) (*betterAuthVerifier, error) {
+	if err := validatePilotConfig(config); err != nil {
+		return nil, err
+	}
+	legacy, err := newIssuerVerifier(ctx, betterAuthConfig{
+		JWKSURL: config.JWKSURL, Issuer: config.Issuer, Audience: config.Audience,
+	}, transport)
+	if err != nil {
+		return nil, err
+	}
+	legacy.config = config
+	if config.PilotEnabled {
+		pilot, err := newIssuerVerifier(ctx, betterAuthConfig{
+			JWKSURL: config.PilotJWKSURL, Issuer: config.PilotIssuer, Audience: config.Audience,
+		}, transport)
+		if err != nil {
+			return nil, err
+		}
+		legacy.pilotKeyfunc = pilot.keyfunc
+		legacy.pilotHealth = pilot.health
+	}
+	return legacy, nil
+}
+
+func newIssuerVerifier(ctx context.Context, config betterAuthConfig, transport http.RoundTripper) (*betterAuthVerifier, error) {
 	if err := validateServiceURL(config.JWKSURL, true); err != nil {
 		return nil, fmt.Errorf("%w: invalid Better Auth JWKS URL", errAuthConfiguration)
 	}
@@ -329,29 +433,58 @@ func newBetterAuthVerifier(ctx context.Context, config betterAuthConfig, transpo
 }
 
 func (v *betterAuthVerifier) verify(ctx context.Context, raw string) (AuthenticatedPrincipal, error) {
+	// The unverified issuer only chooses a key set from this closed server-side
+	// pair list. jwt.WithIssuer and the selected JWKS verify it before trust.
+	parsed, _, err := jwt.NewParser().ParseUnverified(raw, jwt.MapClaims{})
+	if err != nil {
+		return AuthenticatedPrincipal{}, err
+	}
+	claimsMap, ok := parsed.Claims.(jwt.MapClaims)
+	issuer, issuerOK := claimsMap["iss"].(string)
+	if !ok || !issuerOK {
+		return AuthenticatedPrincipal{}, errors.New("Better Auth token issuer is invalid")
+	}
+	selectedConfig := betterAuthConfig{JWKSURL: v.config.JWKSURL, Issuer: v.config.Issuer, Audience: v.config.Audience}
+	selectedKeyfunc := v.keyfunc
+	selectedHealth := v.health
+	canonicalID := ""
+	if issuer == v.config.PilotIssuer && v.config.PilotEnabled {
+		selectedConfig.JWKSURL = v.config.PilotJWKSURL
+		selectedConfig.Issuer = v.config.PilotIssuer
+		selectedKeyfunc = v.pilotKeyfunc
+		selectedHealth = v.pilotHealth
+		canonicalID = v.config.PilotCanonicalID
+	} else if issuer != v.config.Issuer {
+		return AuthenticatedPrincipal{}, errors.New("Better Auth token issuer is not trusted")
+	}
+	if selectedKeyfunc == nil || selectedHealth == nil {
+		return AuthenticatedPrincipal{}, fmt.Errorf("%w: Better Auth signing keys are unavailable", errAuthVerificationUnavailable)
+	}
 	// keyfunc retains previously loaded keys when a scheduled refresh fails.
 	// Keep those keys usable during a bounded outage, then fail closed instead
 	// of accepting a signing key that may have been revoked indefinitely.
-	if v.health.staleBeyond(betterAuthJWKSMaxStale) {
+	if selectedHealth.staleBeyond(betterAuthJWKSMaxStale) {
 		return AuthenticatedPrincipal{}, fmt.Errorf("%w: cached Better Auth signing keys are stale", errAuthVerificationUnavailable)
 	}
 
 	claims := &betterAuthTokenClaims{}
 	verificationContext, cancel := context.WithTimeout(ctx, betterAuthJWKSRequestTimeout)
 	defer cancel()
-	token, err := jwt.ParseWithClaims(raw, claims, v.keyfunc.KeyfuncCtx(verificationContext),
+	token, err := jwt.ParseWithClaims(raw, claims, selectedKeyfunc.KeyfuncCtx(verificationContext),
 		jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
-		jwt.WithIssuer(v.config.Issuer),
-		jwt.WithAudience(v.config.Audience),
+		jwt.WithIssuer(selectedConfig.Issuer),
+		jwt.WithAudience(selectedConfig.Audience),
 		jwt.WithExpirationRequired(),
 	)
 	if err != nil {
-		if errors.Is(err, keyfunc.ErrKeyfunc) && v.health.unavailableAfterLastSuccess() {
+		if errors.Is(err, keyfunc.ErrKeyfunc) && selectedHealth.unavailableAfterLastSuccess() {
 			return AuthenticatedPrincipal{}, fmt.Errorf("%w: Better Auth signing keys are unavailable", errAuthVerificationUnavailable)
 		}
 		return AuthenticatedPrincipal{}, err
 	}
-	if token == nil || !token.Valid || claims.Subject == "" || len(claims.Subject) > 128 || claims.AppUserID == "" || len(claims.AppUserID) > 128 || claims.Subject != claims.AppUserID {
+	if token == nil || !token.Valid || claims.Subject == "" || len(claims.Subject) > 128 || claims.AppUserID == "" || len(claims.AppUserID) > 128 || claims.Subject != claims.AppUserID ||
+		len(claims.Audience) != 1 || claims.Audience[0] != selectedConfig.Audience ||
+		(canonicalID != "" && (claims.Subject != canonicalID || claims.AppUserID != canonicalID)) {
 		return AuthenticatedPrincipal{}, errors.New("Better Auth token canonical identity is invalid")
 	}
 	return AuthenticatedPrincipal{

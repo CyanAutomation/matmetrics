@@ -22,8 +22,9 @@ Read-only verification on 2026-11-17 found the active frontend and browser auth
 origin at `https://matmetrics-teal.vercel.app`. The Auth Worker uses that value
 for Better Auth `baseURL`, JWT issuer, trusted origin, and passkey WebAuthn
 origin; its RP ID is `matmetrics-teal.vercel.app` and JWT audience is
-`matmetrics-api`. The browser calls `/api/auth/*` through the same-origin Next.js
-rewrite. The Worker verifies password or passkey authentication and sets a
+`matmetrics-api`. The browser calls `/api/auth/*` through the same-origin shared
+API handler. The handler proxies to the existing Auth Worker while the
+one-account gate is off. The Worker verifies password or passkey authentication and sets a
 host-only Better Auth session cookie (`__Secure-better-auth.session_token` in
 production; `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`, with no `Domain`).
 
@@ -91,7 +92,7 @@ afterward.
 
 ## Existing-account migration
 
-After deploying the auth Worker and same-origin Next.js rewrite:
+After deploying the auth Worker and same-origin Next.js proxy:
 
 1. Sign in to the existing account with its passkey.
 2. From account settings, request the password setup email for the account's
