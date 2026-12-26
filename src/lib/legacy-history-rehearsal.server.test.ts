@@ -111,6 +111,9 @@ test('the real session-list handler reads only the canary fixture and routes the
     const ready = await legacyHistoryReadiness(readyRequest('a'.repeat(43)));
     assert.equal(ready.status, 200);
     assert.deepEqual(await ready.json(), { ready: true });
+    process.env.MATPORT_ONE_ACCOUNT_GATE_MODE = 'rollback';
+    assert.equal((await legacyHistoryReadiness(readyRequest('a'.repeat(43)))).status, 200);
+    process.env.MATPORT_ONE_ACCOUNT_GATE_MODE = 'pilot';
     const legacyResponse = await GET(request(canaryToken));
     assert.equal(legacyResponse.status, 200);
     const legacyBody = await legacyResponse.json();
@@ -146,7 +149,7 @@ test('the real session-list handler reads only the canary fixture and routes the
     await assert.rejects(scanSessionsFromGitHub(config), PersistentSessionStorageUnavailableError);
     await assert.rejects(createSessionForConfig({ id: 'synthetic', date: '2025-11-29',
       category: 'Technical', effort: 2, techniques: [] }, config), PersistentSessionStorageUnavailableError);
-    assert.ok(outbound.every(url => !url.includes('api.github.com')));
+    assert.ok(outbound.every(url => new URL(url).hostname !== 'api.github.com'));
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, value] of Object.entries(saved)) {

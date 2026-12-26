@@ -13,7 +13,6 @@ export async function legacyHistoryReadiness(request: NextRequest): Promise<Resp
   const supplied = /^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(request.headers.get('authorization') ?? '')?.[1];
   if (request.method !== 'GET' || request.nextUrl.search || !supplied ||
       !/^[A-Za-z0-9_-]{43,128}$/.test(token) ||
-      process.env.MATPORT_ONE_ACCOUNT_GATE_MODE !== 'pilot' ||
       !legacyFixtureTransport(legacyFixtureConfig, legacyFixtureCanaryId, request.nextUrl.origin)) return notFound();
 
   const digest = (value: string) => createHash('sha256').update(value).digest();
