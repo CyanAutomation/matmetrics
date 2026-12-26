@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, customFetch, jwtVerify, type JWTPayload } from 'jose';
 import { rehearsalFetch } from './rehearsal-access.server';
+import { authFrontendOrigin } from './rehearsal-frontend-origin.server';
 import { NextRequest, NextResponse } from 'next/server';
 import type { AuthenticatedPrincipal } from './server-auth-types';
 import { isKeikoRevision, type SessionSnapshot } from './keiko-session-revision';
@@ -55,7 +56,7 @@ function fail(status: number, message: string): never {
 }
 
 function exactOrigin(): string {
-  const configured = process.env.MATMETRICS_AUTH_FRONTEND_ORIGIN?.trim();
+  const configured = authFrontendOrigin();
   if (!configured) fail(503, 'Session authentication is unavailable');
   let url: URL;
   try {
