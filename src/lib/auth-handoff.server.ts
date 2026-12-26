@@ -387,3 +387,12 @@ export async function proxyAuthRequest(request: NextRequest): Promise<Response> 
     });
   }
 }
+
+export async function signOutAuthHandoff(request: NextRequest): Promise<Response> {
+  const response = await proxyAuthRequest(request);
+  if (response.ok && gateEnabled()) {
+    const secure = publicOrigin(request).protocol === 'https:' ? '; Secure' : '';
+    response.headers.append('set-cookie', `${cookieName(request)}=; Path=/api/auth; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
+  }
+  return response;
+}
