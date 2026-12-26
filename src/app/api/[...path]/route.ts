@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { proxyPasskeyRehearsal, rehearsalPrefix, rehearsalQuietHeaders } from '@/lib/passkey-rehearsal.server';
-import { proxyAuthRequest, restoreAuthHandoff, selectAuthHandoff } from '@/lib/auth-handoff.server';
+import { proxyAuthRequest, restoreAuthHandoff, selectAuthHandoff, signOutAuthHandoff } from '@/lib/auth-handoff.server';
 import { legacyHistoryReadiness } from '@/lib/legacy-history-readiness.server';
 
 // Keep API implementations in api-handler.ts modules and register them here
@@ -166,6 +166,7 @@ async function dispatchAuth(
       ? restoreAuthHandoff(request)
       : new Response(null, { status: 405, headers: { Allow: 'POST' } });
   }
+  if (pathname === '/api/auth/sign-out' && method === 'POST') return signOutAuthHandoff(request);
   return pathname.startsWith('/api/auth/') ? proxyAuthRequest(request) : null;
 }
 

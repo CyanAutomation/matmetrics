@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
-import { proxyAuthRequest, restoreAuthHandoff, selectAuthHandoff } from './auth-handoff.server';
+import { proxyAuthRequest, restoreAuthHandoff, selectAuthHandoff, signOutAuthHandoff } from './auth-handoff.server';
 
 const envNames = [
   'MATPORT_ONE_ACCOUNT_GATE_MODE', 'MATPORT_GATE_SIGNIN_IDENTIFIER',
@@ -53,6 +53,72 @@ test('tampering a 32-byte HMAC changes decoded signature bytes', () => {
     Buffer.from(tamperedSignature, 'base64url'),
     Buffer.from(signature, 'base64url'),
   );
+});
+
+test('a delayed legacy response cannot overwrite a newer pilot routing cookie', async () => {
+  await withEnv({
+    MATPORT_ONE_ACCOUNT_GATE_MODE: 'pilot',
+    MATPORT_GATE_SIGNIN_IDENTIFIER: 'synthetic-pilot@example.test',
+    MATMETRICS_AUTH_HANDOFF_SECRET: 'synthetic-only-handoff-secret-0123456789',
+    CLOUDFLARE_AUTH_WORKER_URL: 'http://localhost:9002',
+    MATPORT_AUTH_WORKER_URL: 'http://localhost:9003',
+    NODE_ENV: 'test',
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    let finishLegacy!: (response: Response) => void;
+    let started!: () => void;
+    const legacyStarted = new Promise<void>((resolve) => { started = resolve; });
+    globalThis.fetch = async () => new Promise<Response>((resolve) => {
+      finishLegacy = resolve;
+      started();
+    });
+    try {
+      const legacy = await selectAuthHandoff(new NextRequest('https://app.example.test/api/auth/__handoff', {
+        method: 'POST', body: JSON.stringify({ identifier: 'synthetic-canary@example.test' }),
+      }));
+      const pending = proxyAuthRequest(new NextRequest('https://app.example.test/api/auth/get-session', {
+        headers: { cookie: `__Secure-mm-auth-route=${ticketFromCookie(legacy)}` },
+      }));
+      await legacyStarted;
+      const pilot = await selectAuthHandoff(new NextRequest('https://app.example.test/api/auth/__handoff', {
+        method: 'POST', body: JSON.stringify({ identifier: 'synthetic-pilot@example.test' }),
+      }));
+      assert.notEqual(ticketFromCookie(pilot), ticketFromCookie(legacy));
+      finishLegacy(Response.json({}, { headers: { 'set-cookie': 'better-auth.session_token=synthetic; Path=/' } }));
+      const response = await pending;
+      const cookies = response.headers.get('set-cookie') ?? '';
+      assert.match(cookies, /better-auth\.session_token=/);
+      assert.doesNotMatch(cookies, /mm-auth-route=/, 'only explicit handoffs may set the routing cookie');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test('explicit successful sign-out expires the routing cookie', async () => {
+  await withEnv({
+    MATPORT_ONE_ACCOUNT_GATE_MODE: 'pilot',
+    MATPORT_GATE_SIGNIN_IDENTIFIER: 'synthetic-pilot@example.test',
+    MATMETRICS_AUTH_HANDOFF_SECRET: 'synthetic-only-handoff-secret-0123456789',
+    CLOUDFLARE_AUTH_WORKER_URL: 'http://localhost:9002',
+    NODE_ENV: 'test',
+  }, async () => {
+    const originalFetch = globalThis.fetch;
+    let status = 200;
+    globalThis.fetch = async () => Response.json({}, { status });
+    try {
+      const request = () => new NextRequest('https://app.example.test/api/auth/sign-out', {
+        method: 'POST', body: '{}',
+      });
+      const success = await signOutAuthHandoff(request());
+      assert.match(success.headers.get('set-cookie') ?? '', /__Secure-mm-auth-route=;.*Max-Age=0/);
+      status = 401;
+      const failure = await signOutAuthHandoff(request());
+      assert.equal(failure.headers.get('set-cookie'), null);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 test('the handoff routes only the enrolled identifier to a fixed Worker and keeps the ticket non-authorizing', async () => {
