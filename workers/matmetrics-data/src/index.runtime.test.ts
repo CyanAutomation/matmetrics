@@ -3,6 +3,7 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 
 import worker, { type Env } from './index';
+import { rehearsalRouteResponse } from './rehearsal-route-control.ts';
 
 const INTERNAL_SECRET = 'worker-integration-secret';
 
@@ -237,6 +238,7 @@ test('route control is read only from the expiring isolated Data Worker', async 
     const path = '/v1/identity-route-mapping';
     const headers = await signedHeaders('GET', path, '');
     const read = (host = origin, config = isolated) => worker.fetch(new Request(host + path, { headers }), config);
+    assert.equal((await rehearsalRouteResponse(new Request(origin + path), isolated, null)).status, 503);
     assert.equal((await (await read()).json() as { rehearsalMode: string }).rehearsalMode, 'pilot');
     db.exec("UPDATE rehearsal_route_control SET mode='rollback' WHERE id=1");
     assert.equal((await (await read()).json() as { rehearsalMode: string }).rehearsalMode, 'rollback');

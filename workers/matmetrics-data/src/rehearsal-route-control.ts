@@ -17,10 +17,10 @@ function isIsolatedControl(request: Request, env: ControlEnvironment): boolean {
 export async function rehearsalRouteResponse(request: Request, env: ControlEnvironment, counts: unknown): Promise<Response> {
   const headers = { 'Cache-Control': 'no-store' };
   if (env.MATPORT_REHEARSAL_ROUTE_CONTROL !== 'enabled') return Response.json(counts, { headers });
-  if (!isIsolatedControl(request, env)) return new Response(null, { status: 503 });
+  if (!counts || typeof counts !== 'object' || !isIsolatedControl(request, env)) return new Response(null, { status: 503 });
   try {
     const row = await env.DB.prepare('SELECT mode FROM rehearsal_route_control WHERE id = 1').first<{ mode: string }>();
     if (row?.mode !== 'pilot' && row?.mode !== 'rollback') return new Response(null, { status: 503 });
-    return Response.json({ ...counts as object, rehearsalMode: row.mode }, { headers });
+    return Response.json({ ...counts, rehearsalMode: row.mode }, { headers });
   } catch { return new Response(null, { status: 503 }); }
 }
