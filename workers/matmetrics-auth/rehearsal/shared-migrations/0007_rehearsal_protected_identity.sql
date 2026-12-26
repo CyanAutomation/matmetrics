@@ -5,6 +5,13 @@ CREATE TABLE rehearsal_protected_identity (
   email TEXT NOT NULL UNIQUE COLLATE NOCASE
 ) STRICT;
 
+-- Only the isolated operator may change the application route during rehearsal.
+CREATE TABLE rehearsal_route_control (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  mode TEXT NOT NULL CHECK (mode IN ('pilot', 'rollback'))
+) STRICT;
+INSERT INTO rehearsal_route_control (id, mode) VALUES (1, 'pilot');
+
 CREATE TRIGGER rehearsal_protect_user_insert BEFORE INSERT ON user
 WHEN EXISTS (SELECT 1 FROM rehearsal_protected_identity
   WHERE id = NEW.id OR email = trim(NEW.email) COLLATE NOCASE)

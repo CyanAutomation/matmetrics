@@ -1,5 +1,6 @@
 import { requestDataWorker } from './data-worker-client.server';
 import { AuthConfigurationError } from './server-auth-errors';
+import { legacyFixtureCanaryId, legacyFixtureConfig, legacyFixtureTransport } from './legacy-history-rehearsal.server';
 import type { AuthenticatedPrincipal } from './server-auth-types';
 
 type Mode = 'off' | 'pilot' | 'rollback';
@@ -97,7 +98,7 @@ export async function decideOneAccountRoute(
 }
 
 /** Read the mapping from the authenticated app Data Worker, never from a client. */
-function readOneAccountMapping(canonicalId: string): Promise<MappingCounts> {
+function readOneAccountMapping(canonicalId: string): Promise<MappingCounts & { rehearsalMode?: string }> {
   return requestDataWorker<MappingCounts>('/v1/identity-route-mapping', {
     method: 'GET', userId: canonicalId,
   });
@@ -111,6 +112,20 @@ function verifiedRouteIdentity(
   return { issuer: principal.verifiedIssuer, subject: principal.userId, canonicalId: principal.appUserId };
 }
 
+async function decideVerifiedRoute(identity: VerifiedRouteIdentity, config: NonNullable<ReturnType<typeof gateConfig>>) {
+  if (identity.canonicalId !== config.enrolled || process.env.VERCEL_ENV !== 'preview' ||
+      process.env.MATMETRICS_LEGACY_HISTORY_REHEARSAL !== 'enabled') {
+    return decideOneAccountRoute(identity, 'application', readOneAccountMapping);
+  }
+  const origin = `https://${process.env.VERCEL_URL ?? ''}`;
+  if (!legacyFixtureTransport(legacyFixtureConfig, legacyFixtureCanaryId, origin)) throw new AuthConfigurationError();
+  const mapping = await readOneAccountMapping(identity.canonicalId);
+  if (mapping.rehearsalMode !== 'pilot' && mapping.rehearsalMode !== 'rollback') throw new AuthConfigurationError();
+  return decideOneAccountRoute(identity, 'application', async () => mapping, {
+    ...process.env, MATPORT_ONE_ACCOUNT_GATE_MODE: mapping.rehearsalMode,
+  });
+}
+
 export async function applyOneAccountRoute(user: AuthenticatedPrincipal): Promise<AuthenticatedPrincipal | null> {
   if ((process.env.MATPORT_ONE_ACCOUNT_GATE_MODE ?? 'off') === 'off') return user;
   const config = gateConfig(process.env);
@@ -120,7 +135,7 @@ export async function applyOneAccountRoute(user: AuthenticatedPrincipal): Promis
     throw new AuthConfigurationError();
   }
   const identity = verifiedRouteIdentity(user);
-  const decision = identity && await decideOneAccountRoute(identity, 'application', readOneAccountMapping);
+  const decision = identity && await decideVerifiedRoute(identity, config);
   if (!decision || decision.kind === 'deny') return null;
   const { application, writer, session } = decision;
   return { ...user, oneAccountRoute: { application, writer, session } };

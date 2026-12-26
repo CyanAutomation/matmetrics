@@ -3,7 +3,7 @@ import test from 'node:test';
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuthenticatedUser } from './server-auth';
-import { decideOneAccountRoute, type MappingCounts } from './one-account-route.server';
+import { applyOneAccountRoute, decideOneAccountRoute, type MappingCounts } from './one-account-route.server';
 
 const legacy = 'https://legacy.example.test';
 const matport = 'https://matport.example.test';
@@ -13,6 +13,38 @@ const config = {
   MATPORT_ONE_ACCOUNT_GATE_MODE: 'pilot', MATPORT_GATE_CANONICAL_ID: enrolled,
   MATPORT_GATE_LEGACY_ISSUER: legacy, MATPORT_GATE_ISSUER: matport,
 };
+
+test('the isolated preview reads route-only rollback from the signed Data Worker', async () => {
+  const env = { ...config, VERCEL: '1', VERCEL_ENV: 'preview',
+    VERCEL_URL: 'matmetrics-legacy-fixture-example-team.vercel.app',
+    MATMETRICS_LEGACY_HISTORY_REHEARSAL: 'enabled',
+    MATMETRICS_LEGACY_HISTORY_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
+    CLOUDFLARE_DATA_WORKER_URL: 'https://data.example.test', MATMETRICS_INTERNAL_API_SECRET: 'synthetic-test-secret',
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  const originalFetch = globalThis.fetch;
+  let mode: string | undefined = 'pilot';
+  Object.assign(process.env, env);
+  globalThis.fetch = async () => Response.json({ ...ready, rehearsalMode: mode });
+  const user = { userId: enrolled, appUserId: enrolled, provider: 'better-auth' as const,
+    verifiedIssuer: matport, email: null, displayName: null, emailVerified: true };
+  try {
+    assert.deepEqual((await applyOneAccountRoute(user))?.oneAccountRoute,
+      { application: 'matport', writer: 'matport', session: 'matport' });
+    mode = 'rollback';
+    assert.deepEqual((await applyOneAccountRoute(user))?.oneAccountRoute,
+      { application: 'matmetrics', writer: 'matport', session: 'matport' });
+    mode = undefined;
+    await assert.rejects(applyOneAccountRoute(user));
+    process.env.VERCEL_ENV = 'production';
+    assert.equal((await applyOneAccountRoute(user))?.oneAccountRoute?.application, 'matport');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, key); else process.env[key] = value;
+    }
+  }
+});
 
 test('one account routing uses verified issuer and mapping, and rollback retains the MatPort writer', async () => {
   const keys = await generateKeyPair('EdDSA');

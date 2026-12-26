@@ -1,5 +1,10 @@
+import { rehearsalRouteResponse } from './rehearsal-route-control.ts';
+
 export interface Env {
   DB: D1Database;
+  MATPORT_REHEARSAL_ROUTE_CONTROL?: string;
+  MATPORT_REHEARSAL_DATA_ORIGIN?: string;
+  MATPORT_REHEARSAL_EXPIRES_AT?: string;
   BACKGROUND_JOBS: Queue<{ id: string }>;
   MATMETRICS_INTERNAL_API_SECRET: string;
   MATMETRICS_BACKGROUND_EXECUTOR_URL: string;
@@ -512,7 +517,7 @@ const worker: ExportedHandler<Env, { id: string }> = {
           (SELECT count(*) FROM auth_identities WHERE provider = 'better-auth' AND provider_subject = ? AND app_user_id = ?) AS exactCount,
           (SELECT count(*) FROM app_users WHERE id = ?) AS appUserCount
       `).bind(identity.userId, identity.userId, identity.userId, identity.userId, identity.userId).first();
-      return json(counts);
+      return rehearsalRouteResponse(request, env, counts);
     }
     if (pathname.startsWith('/v1/background-jobs'))
       return handleBackgroundJobs(

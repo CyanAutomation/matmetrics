@@ -4,7 +4,7 @@ import { allowSharedRequest } from './shared-app-policy.mjs';
 
 const origin = 'https://matport-gate-legacy-20261224.example.workers.dev';
 const env = { MATMETRICS_REHEARSAL_FAKE_EMAILS: 'true', MATMETRICS_AUTH_PUBLIC_URL: origin,
-  MATMETRICS_AUTH_FRONTEND_ORIGIN: 'https://matport-gate-rehearsal-20261224.vercel.app',
+  MATMETRICS_AUTH_FRONTEND_ORIGIN: 'https://matmetrics-legacy-fixture-example-team.vercel.app',
   MATPORT_ONE_ACCOUNT_GATE_MODE: 'pilot', MATPORT_GATE_CANONICAL_ID: 'synthetic-pilot',
   MATPORT_REHEARSAL_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString() };
 
@@ -19,4 +19,11 @@ test('legacy fixture accepts only the isolated origin and synthetic canary opera
   assert.equal(await allowSharedRequest(post('synthetic-canary@example.test'), {
     ...env, MATPORT_REHEARSAL_EXPIRES_AT: '2000-01-01T00:00:00Z',
   }), false);
+  for (const frontend of ['https://matmetrics-teal.vercel.app',
+    'https://matmetrics-legacy-fixture-example.vercel.app.attacker.test',
+    'https://matmetrics-legacy-fixture-example.vercel.app/path']) {
+    assert.equal(await allowSharedRequest(post('synthetic-canary@example.test'), {
+      ...env, MATMETRICS_AUTH_FRONTEND_ORIGIN: frontend,
+    }), false);
+  }
 });
