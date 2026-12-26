@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { rehearsalFetch, rehearsalResponseHeaders } from './rehearsal-access.server';
+import { authFrontendOrigin } from './rehearsal-frontend-origin.server';
 
 const HANDOFF_COOKIE_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 const HANDOFF_TICKET_LIFETIME_SECONDS = 60 * 60;
@@ -34,7 +35,7 @@ function hasCleanOriginSyntax(url: URL, configured: string): boolean {
 }
 
 function publicOrigin(request: NextRequest): URL {
-  const configured = process.env.MATMETRICS_AUTH_FRONTEND_ORIGIN?.trim();
+  const configured = authFrontendOrigin();
   if (!configured) return new URL(request.nextUrl.origin);
   let url: URL;
   try {
