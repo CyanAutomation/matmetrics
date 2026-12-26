@@ -37,7 +37,7 @@ export async function allowSharedRequest(request, env) {
       !Number.isFinite(remaining) || remaining <= 0 || remaining > 30 * 60_000 ||
       url.origin !== env.MATMETRICS_AUTH_PUBLIC_URL ||
       !/^https:\/\/matport-gate-legacy-20261224\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(url.origin) ||
-      env.MATMETRICS_AUTH_FRONTEND_ORIGIN !== 'https://matport-gate-rehearsal-20261224.vercel.app' ||
+      !/^https:\/\/matmetrics-legacy-fixture-[a-z0-9-]+\.vercel\.app$/.test(env.MATMETRICS_AUTH_FRONTEND_ORIGIN ?? '') ||
       !['pilot', 'rollback'].includes(env.MATPORT_ONE_ACCOUNT_GATE_MODE) ||
       !/^[A-Za-z0-9_-]{1,255}$/.test(env.MATPORT_GATE_CANONICAL_ID ?? '') ||
       routes.get(url.pathname) !== request.method) return false;

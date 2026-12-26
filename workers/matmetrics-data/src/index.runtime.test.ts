@@ -3,6 +3,7 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 
 import worker, { type Env } from './index';
+import { rehearsalRouteResponse } from './rehearsal-route-control.ts';
 
 const INTERNAL_SECRET = 'worker-integration-secret';
 
@@ -214,6 +215,38 @@ test('identity route mapping reads the signed account and reports all four count
   } finally {
     db.close();
   }
+});
+
+test('route control is read only from the expiring isolated Data Worker', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE app_users (id TEXT);
+      CREATE TABLE auth_identities (provider TEXT, provider_subject TEXT, app_user_id TEXT);
+      CREATE TABLE rehearsal_route_control (id INTEGER PRIMARY KEY, mode TEXT);
+      INSERT INTO app_users VALUES ('user-1');
+      INSERT INTO auth_identities VALUES ('better-auth', 'user-1', 'user-1');
+      INSERT INTO rehearsal_route_control VALUES (1, 'pilot');`);
+    const database = { prepare: (sql: string) => ({
+      first: async () => db.prepare(sql).get(),
+      bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) }),
+    }) };
+    const { env } = createEnv();
+    const origin = 'https://matport-gate-data-20261224.example.workers.dev';
+    const isolated = { ...env, DB: database, MATPORT_REHEARSAL_ROUTE_CONTROL: 'enabled',
+      MATPORT_REHEARSAL_DATA_ORIGIN: origin, MATPORT_REHEARSAL_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
+    } as unknown as Env;
+    const path = '/v1/identity-route-mapping';
+    const headers = await signedHeaders('GET', path, '');
+    const read = (host = origin, config = isolated) => worker.fetch(new Request(host + path, { headers }), config);
+    assert.equal((await rehearsalRouteResponse(new Request(origin + path), isolated, null)).status, 503);
+    assert.equal((await (await read()).json() as { rehearsalMode: string }).rehearsalMode, 'pilot');
+    db.exec("UPDATE rehearsal_route_control SET mode='rollback' WHERE id=1");
+    assert.equal((await (await read()).json() as { rehearsalMode: string }).rehearsalMode, 'rollback');
+    assert.equal((await read('https://production.example.test')).status, 503);
+    assert.equal((await read(origin, { ...isolated, MATPORT_REHEARSAL_EXPIRES_AT: '2000-01-01' })).status, 503);
+    db.exec("UPDATE rehearsal_route_control SET mode='invalid' WHERE id=1");
+    assert.equal((await read()).status, 503);
+  } finally { db.close(); }
 });
 
 test('worker.fetch rejects a signed request whose user identity was changed', async () => {
