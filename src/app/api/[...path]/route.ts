@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { proxyPasskeyRehearsal, rehearsalPrefix, rehearsalQuietHeaders } from '@/lib/passkey-rehearsal.server';
 import { proxyAuthRequest, restoreAuthHandoff, selectAuthHandoff } from '@/lib/auth-handoff.server';
+import { legacyHistoryReadiness } from '@/lib/legacy-history-readiness.server';
 
 // Keep API implementations in api-handler.ts modules and register them here
 // so the API surface is emitted as one Next.js route handler.
@@ -57,6 +58,7 @@ const routes: Record<string, ApiRoute> = {
   '/api/github/log-doctor/fix': { POST: githubLogDoctorFix.POST },
   '/api/github/sync-all': { POST: githubSyncAll.POST },
   '/api/github/validate': { POST: githubValidate.POST },
+  '/api/internal/legacy-history-rehearsal/ready': { GET: legacyHistoryReadiness },
   '/api/internal/background-jobs/execute': {
     POST: backgroundJobExecutor.POST,
   },
