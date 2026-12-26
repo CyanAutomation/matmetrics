@@ -347,7 +347,6 @@ async function authWorkerBody(request: NextRequest): Promise<ArrayBuffer | undef
 
 function authWorkerResponse(
   request: NextRequest,
-  route: AuthRoute,
   workerUrl: URL,
   upstream: Response,
 ): Response {
@@ -360,11 +359,8 @@ function authWorkerResponse(
     statusText: upstream.statusText,
     headers: responseHeaders,
   });
-  if (gateEnabled() && request.nextUrl.pathname !== '/api/auth/sign-out') setRouteCookie(response, request, route);
-  if (request.nextUrl.pathname === '/api/auth/sign-out') {
-    const secure = request.nextUrl.protocol === 'https:' ? '; Secure' : '';
-    response.headers.append('set-cookie', `${cookieName(request)}=; Path=/api/auth; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
-  }
+  // Only explicit handoffs may change the routing cookie. An older in-flight
+  // response, including sign-out, must not overwrite a newer handoff.
   return response;
 }
 
@@ -382,7 +378,7 @@ export async function proxyAuthRequest(request: NextRequest): Promise<Response> 
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
     });
-    return authWorkerResponse(request, route, workerUrl, upstream);
+    return authWorkerResponse(request, workerUrl, upstream);
   } catch (error) {
     const status = error instanceof HandoffError ? error.status : 503;
     return NextResponse.json({ error: 'Authentication service is unavailable' }, {
