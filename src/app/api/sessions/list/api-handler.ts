@@ -12,9 +12,11 @@ import {
   shouldProxyGitHubRequests,
 } from '@/lib/go-function-proxy';
 import { requireAuthenticatedUser } from '@/lib/server-auth';
+import type { AuthenticatedPrincipal } from '@/lib/server-auth-types';
 import { ifNoneMatchMatches } from '@/lib/http-etag';
 import { resolveAuthorizedGitHubConfig } from '@/lib/server-github-authz';
 import { persistentSessionStorageUnavailableResponse } from '@/lib/session-storage-http';
+import { isReservedLegacyFixture } from '@/lib/legacy-history-rehearsal.server';
 import {
   getOrLoadSessionList,
 } from '@/lib/session-list-cache.server';
@@ -156,16 +158,21 @@ async function proxySessionList(
 
 async function respondFromSessionStorage(
   request: NextRequest,
-  userId: string,
+  user: AuthenticatedPrincipal,
   config: Awaited<ReturnType<typeof normalizeGitHubConfig>>,
   context: SessionListHandlerContext
 ): Promise<NextResponse> {
   context.stage = 'session_storage';
   const force = request.nextUrl.searchParams.get('force') === '1';
-  const result = await getOrLoadSessionList(
-    userId,
+  const route = user.oneAccountRoute;
+  const rehearsal = route?.application === 'matmetrics' && route.writer === 'matmetrics' && route.session === 'matmetrics'
+    ? { userId: user.appUserId, origin: request.nextUrl.origin } : undefined;
+  const load = () => listSessionsForConfigWithIssues(config, rehearsal);
+  // Check the rehearsal gate on every request, including after expiry.
+  const result = config && isReservedLegacyFixture(config) ? await load() : await getOrLoadSessionList(
+    user.appUserId,
     config,
-    () => listSessionsForConfigWithIssues(config),
+    load,
     force
   );
 
@@ -257,7 +264,8 @@ export async function GET(request: NextRequest) {
     });
     const authzResult = await resolveAuthorizedGitHubConfig(
       user.appUserId,
-      requestedGitHubConfig
+      requestedGitHubConfig,
+      { allowLegacyHistoryFixture: true }
     );
     if (authzResult.forbiddenResponse)
       return logRepositoryRejection(
@@ -266,11 +274,11 @@ export async function GET(request: NextRequest) {
       );
     const gitHubConfig = authzResult.config;
 
-    if (gitHubConfig && shouldProxyGitHubRequests(gitHubConfig))
+    if (gitHubConfig && !isReservedLegacyFixture(gitHubConfig) && shouldProxyGitHubRequests(gitHubConfig))
       return await proxySessionList(request, gitHubConfig, context);
     return await respondFromSessionStorage(
       request,
-      user.appUserId,
+      user,
       gitHubConfig,
       context
     );

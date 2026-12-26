@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { loadStoredPreferences } from './preferences-store.server';
 import { normalizeGitHubConfig } from './session-storage';
+import { isReservedLegacyFixture } from './legacy-history-rehearsal.server';
 import type { GitHubConfig } from './types';
 
 type StoredPreferences = {
@@ -48,9 +49,15 @@ async function getStoredGitHubConfigForUser(
  */
 export async function resolveAuthorizedGitHubConfig(
   uid: string,
-  requestedConfig: GitHubConfig | undefined
+  requestedConfig: GitHubConfig | undefined,
+  options: { allowLegacyHistoryFixture?: boolean } = {}
 ): Promise<{ config?: GitHubConfig; forbiddenResponse?: NextResponse }> {
   const storedConfig = await getStoredGitHubConfigForUser(uid);
+  if (isReservedLegacyFixture(storedConfig) && !options.allowLegacyHistoryFixture) {
+    return {
+      forbiddenResponse: NextResponse.json({ error: FORBIDDEN_REPO_MESSAGE }, { status: 403 }),
+    };
+  }
 
   if (!requestedConfig) {
     return { config: storedConfig };

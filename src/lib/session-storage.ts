@@ -18,6 +18,7 @@ import {
   updateSessionOnGitHub,
 } from './github-storage';
 import { markdownToSession } from './markdown-serializer';
+import { isReservedLegacyFixture, legacyFixtureTransport } from './legacy-history-rehearsal.server';
 import type {
   GitHubConfig,
   JudoSession,
@@ -138,6 +139,7 @@ export function normalizeGitHubConfig(
 function shouldUseGitHubStorage(
   config: GitHubConfig | undefined
 ): config is GitHubConfig {
+  if (isReservedLegacyFixture(config)) throw new PersistentSessionStorageUnavailableError();
   return !!config && isGitHubConfigured();
 }
 
@@ -158,27 +160,27 @@ export function isSessionOperationalStorageError(error: unknown): boolean {
   return isLocalSessionLookupOperationalError(error);
 }
 
-async function readGitHubFile(
-  config: GitHubConfig,
-  filePath: string
-): Promise<{ content: string; sha: string }> {
-  const token = process.env.GITHUB_TOKEN;
-  if (!token) {
-    throw new Error('GITHUB_TOKEN environment variable not set');
-  }
-
+async function requestGitHubContents(
+  config: GitHubConfig, filePath: string, fixtureFetch?: typeof fetch
+): Promise<Response> {
+  const token = fixtureFetch ? undefined : process.env.GITHUB_TOKEN;
+  if (!fixtureFetch && !token) throw new Error('GITHUB_TOKEN environment variable not set');
   const branch = normalizeBranch(config.branch);
   const query = branch ? `?ref=${encodeURIComponent(branch)}` : '';
-  const response = await fetch(
+  return (fixtureFetch ?? fetch)(
     `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${filePath}${query}`,
-    {
-      headers: {
-        Authorization: `token ${token}`,
-        Accept: 'application/vnd.github.v3+json',
-        'User-Agent': 'matmetrics',
-      },
-    }
+    { headers: {
+      ...(token ? { Authorization: `token ${token}` } : {}),
+      Accept: 'application/vnd.github.v3+json',
+      'User-Agent': 'matmetrics',
+    } }
   );
+}
+
+async function readGitHubFile(
+  config: GitHubConfig, filePath: string, fixtureFetch?: typeof fetch
+): Promise<{ content: string; sha: string }> {
+  const response = await requestGitHubContents(config, filePath, fixtureFetch);
 
   if (!response.ok) {
     if (response.status === 404) {
@@ -226,13 +228,7 @@ class GitHubHttpError extends Error {
   }
 }
 
-async function listGitHubSessionPaths(config: GitHubConfig): Promise<string[]> {
-  const token = process.env.GITHUB_TOKEN;
-  if (!token) {
-    throw new Error('GITHUB_TOKEN environment variable not set');
-  }
-
-  const branch = normalizeBranch(config.branch);
+async function listGitHubSessionPaths(config: GitHubConfig, fixtureFetch?: typeof fetch): Promise<string[]> {
   const paths: string[] = [];
   const queue: string[] = [GITHUB_SESSION_ROOT];
 
@@ -242,17 +238,7 @@ async function listGitHubSessionPaths(config: GitHubConfig): Promise<string[]> {
       continue;
     }
 
-    const query = branch ? `?ref=${encodeURIComponent(branch)}` : '';
-    const response = await fetch(
-      `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${currentPath}${query}`,
-      {
-        headers: {
-          Authorization: `token ${token}`,
-          Accept: 'application/vnd.github.v3+json',
-          'User-Agent': 'matmetrics',
-        },
-      }
-    );
+    const response = await requestGitHubContents(config, currentPath, fixtureFetch);
 
     if (response.status === 404 && currentPath === GITHUB_SESSION_ROOT) {
       break;
@@ -343,13 +329,14 @@ async function readGitHubFileContentWithRetry(
   config: GitHubConfig,
   filePath: string,
   maxRetries = DEFAULT_GITHUB_READ_RETRY_ATTEMPTS,
-  baseDelayMs = DEFAULT_GITHUB_READ_RETRY_BASE_DELAY_MS
+  baseDelayMs = DEFAULT_GITHUB_READ_RETRY_BASE_DELAY_MS,
+  fixtureFetch?: typeof fetch
 ): Promise<{ content: string; sha: string }> {
   let attempt = 0;
 
   while (true) {
     try {
-      return await readGitHubFile(config, filePath);
+      return await readGitHubFile(config, filePath, fixtureFetch);
     } catch (error) {
       if (!isRetryableGitHubReadError(error) || attempt >= maxRetries) {
         throw error;
@@ -362,15 +349,17 @@ async function readGitHubFileContentWithRetry(
   }
 }
 
-export async function scanSessionsFromGitHub(
-  config: GitHubConfig,
-  options?: {
-    concurrency?: number;
-    readRetryAttempts?: number;
-    readRetryBaseDelayMs?: number;
-  }
+type GitHubScanOptions = {
+  concurrency?: number;
+  readRetryAttempts?: number;
+  readRetryBaseDelayMs?: number;
+};
+
+async function scanGitHubSessions(
+  config: GitHubConfig, options?: GitHubScanOptions, fixtureFetch?: typeof fetch
 ): Promise<GitHubSessionScanResult> {
-  const markdownPaths = await listGitHubSessionPaths(config);
+  if (isReservedLegacyFixture(config) && !fixtureFetch) throw new PersistentSessionStorageUnavailableError();
+  const markdownPaths = await listGitHubSessionPaths(config, fixtureFetch);
 
   const concurrency = Math.max(
     1,
@@ -405,7 +394,8 @@ export async function scanSessionsFromGitHub(
           config,
           filePath,
           readRetryAttempts,
-          readRetryBaseDelayMs
+          readRetryBaseDelayMs,
+          fixtureFetch
         );
         try {
           sessionResults[currentIndex] = {
@@ -460,14 +450,26 @@ export async function scanSessionsFromGitHub(
   };
 }
 
+export async function scanSessionsFromGitHub(
+  config: GitHubConfig, options?: GitHubScanOptions
+): Promise<GitHubSessionScanResult> {
+  return scanGitHubSessions(config, options);
+}
+
 export type SessionListResult = {
   sessions: JudoSession[];
   issues: SessionFileIssue[];
 };
 
 export async function listSessionsForConfigWithIssues(
-  config: GitHubConfig | undefined
+  config: GitHubConfig | undefined,
+  rehearsal?: { userId: string; origin: string }
 ): Promise<SessionListResult> {
+  if (config && isReservedLegacyFixture(config)) {
+    const transport = rehearsal && legacyFixtureTransport(config, rehearsal.userId, rehearsal.origin);
+    if (!transport) throw new PersistentSessionStorageUnavailableError();
+    return scanGitHubSessions(config, undefined, transport);
+  }
   if (shouldUseGitHubStorage(config)) {
     return scanSessionsFromGitHub(config);
   }
