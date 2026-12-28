@@ -39,3 +39,22 @@ test('Access cookies and headers never reach the browser', () => {
   assert.equal(safe.has('cf-access-jwt-assertion'), false);
   assert.deepEqual(safe.getSetCookie(), ['better-auth.session_token=ok; Secure; HttpOnly']);
 });
+
+test('fresh rehearsal access is pinned to the configured run and Workers account', async () => {
+  const fresh = 'https://matport-gate-identity-20261228-1205.scheimann.workers.dev';
+  const scoped = { ...config, MATPORT_REHEARSAL_ACCESS_ORIGINS: fresh,
+    MATPORT_REHEARSAL_RUN_ID: '20261228-1205', MATPORT_REHEARSAL_WORKERS_SUBDOMAIN: 'scheimann' };
+  let calls = 0;
+  const send = (async (_url, init) => {
+    calls++;
+    assert.equal(new Headers(init?.headers).get('cf-access-client-secret'), 'test-secret');
+    return new Response('ok');
+  }) as typeof fetch;
+  await rehearsalFetch(fresh + '/api/auth/jwks', {}, scoped, send);
+  for (const invalid of [fresh.replace('1205', '1206'), fresh.replace('scheimann', 'other'),
+    fresh.replace('-identity-', '-unknown-'), 'https://matmetrics-teal.vercel.app']) {
+    await assert.rejects(rehearsalFetch(invalid, {}, { ...scoped, MATPORT_REHEARSAL_ACCESS_ORIGINS: invalid }, send));
+  }
+  await assert.rejects(rehearsalFetch(fresh, {}, { ...scoped, MATPORT_REHEARSAL_WORKERS_SUBDOMAIN: '' }, send));
+  assert.equal(calls, 1);
+});

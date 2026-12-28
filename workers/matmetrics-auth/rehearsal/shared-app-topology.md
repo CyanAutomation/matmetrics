@@ -42,6 +42,14 @@ from the Mac mini for direct checks; use Vercel Authentication for the exact
 isolated UI. Confirm actual protected and authorized responses before migration.
 The browser uses only the same-origin application facade.
 
+For a fresh named window, set both `MATPORT_REHEARSAL_RUN_ID` (the approved
+`YYYYMMDD-HHMM` suffix) and `MATPORT_REHEARSAL_WORKERS_SUBDOMAIN` (the approved
+Workers account subdomain) on the isolated Workers and in the Preview server
+environment. Origins must match the exact role, run and account. Supplying only
+one setting fails closed. Without either setting, the original fixed
+`20261224` rehearsal names remain supported. Set the same pair on the isolated
+Keiko Worker to enable its expiring history diagnostics.
+
 Use independent staging secrets for Better Auth, handoff signing, Data Worker
 HMAC, the MatPort inbox and Access. Keep signing keys and inbox material private;
 the inbox credential expires within ten minutes. Revoke the Access token, remove
