@@ -1,15 +1,19 @@
+import { isRehearsalWorkerOrigin } from '../../../src/lib/rehearsal-worker-origin.mjs';
+
 type ControlEnvironment = {
   DB: D1Database;
   MATPORT_REHEARSAL_ROUTE_CONTROL?: string;
   MATPORT_REHEARSAL_DATA_ORIGIN?: string;
   MATPORT_REHEARSAL_EXPIRES_AT?: string;
+  MATPORT_REHEARSAL_RUN_ID?: string;
+  MATPORT_REHEARSAL_WORKERS_SUBDOMAIN?: string;
 };
 
 function isIsolatedControl(request: Request, env: ControlEnvironment): boolean {
   const origin = new URL(request.url).origin;
   const remaining = Date.parse(env.MATPORT_REHEARSAL_EXPIRES_AT ?? '') - Date.now();
   return origin === env.MATPORT_REHEARSAL_DATA_ORIGIN &&
-    /^https:\/\/matport-gate-data-20261224\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(origin) &&
+    isRehearsalWorkerOrigin(origin, ['data'], env) &&
     Number.isFinite(remaining) && remaining > 0 && remaining <= 30 * 60_000;
 }
 

@@ -1,7 +1,6 @@
-type AccessEnvironment = Readonly<Record<string, string | undefined>>;
+import { isRehearsalWorkerOrigin } from './rehearsal-worker-origin.mjs';
 
-// Only the four disposable Worker names may receive the staging service token.
-const isolatedWorker = /^matport-gate-(?:identity|legacy|data|keiko)-20261224\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/;
+type AccessEnvironment = Readonly<Record<string, string | undefined>>;
 
 export function rehearsalResponseHeaders(upstream: Headers): Headers {
   const headers = new Headers(upstream);
@@ -16,13 +15,6 @@ export function rehearsalResponseHeaders(upstream: Headers): Headers {
   return headers;
 }
 
-function validOrigin(origin: string): boolean {
-  try {
-    const url = new URL(origin);
-    return url.origin === origin && url.protocol === 'https:' && isolatedWorker.test(url.hostname);
-  } catch { return false; }
-}
-
 function accessConfig(env: AccessEnvironment) {
   const origins = env.MATPORT_REHEARSAL_ACCESS_ORIGINS?.trim();
   const id = env.MATPORT_REHEARSAL_ACCESS_CLIENT_ID?.trim();
@@ -33,7 +25,9 @@ function accessConfig(env: AccessEnvironment) {
   const remaining = Date.parse(expires ?? '') - Date.now();
   const allowed = (origins ?? '').split(',').map((origin) => origin.trim());
   if (!id || !secret || !Number.isFinite(remaining) || remaining <= 0 || remaining > 30 * 60_000 ||
-      !allowed.every(validOrigin)) throw new Error('Rehearsal service access is unavailable');
+      !allowed.every((origin) => isRehearsalWorkerOrigin(origin, ['identity', 'legacy', 'data', 'keiko'], env))) {
+    throw new Error('Rehearsal service access is unavailable');
+  }
   return { id, secret, allowed };
 }
 

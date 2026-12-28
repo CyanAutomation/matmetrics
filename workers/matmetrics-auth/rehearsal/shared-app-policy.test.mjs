@@ -27,3 +27,17 @@ test('legacy fixture accepts only the isolated origin and synthetic canary opera
     }), false);
   }
 });
+
+test('legacy policy accepts only the explicitly pinned rehearsal run and account', async () => {
+  const fresh = 'https://matport-gate-legacy-20261228-1205.scheimann.workers.dev';
+  const scoped = { ...env, MATMETRICS_AUTH_PUBLIC_URL: fresh,
+    MATPORT_REHEARSAL_RUN_ID: '20261228-1205', MATPORT_REHEARSAL_WORKERS_SUBDOMAIN: 'scheimann' };
+  const request = (host) => new Request(host + '/api/auth/jwks');
+  assert.equal(await allowSharedRequest(request(fresh), scoped), true);
+  for (const host of [origin, fresh.replace('1205', '1206'), fresh.replace('scheimann', 'other'),
+    fresh.replace('-legacy-', '-identity-'), fresh + '.attacker.test']) {
+    assert.equal(await allowSharedRequest(request(host), { ...scoped, MATMETRICS_AUTH_PUBLIC_URL: host }), false);
+  }
+  assert.equal(await allowSharedRequest(request(fresh), { ...scoped, MATPORT_REHEARSAL_WORKERS_SUBDOMAIN: '' }), false);
+  assert.equal(await allowSharedRequest(request(fresh), { ...scoped, MATPORT_REHEARSAL_EXPIRES_AT: '2000-01-01' }), false);
+});

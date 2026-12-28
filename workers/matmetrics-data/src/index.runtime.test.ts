@@ -487,3 +487,19 @@ test('worker.queue retries executor failures and records the retry state', async
     globalThis.fetch = originalFetch;
   }
 });
+
+test('route control pins the fresh Data Worker to its run and account', async () => {
+  const origin = 'https://matport-gate-data-20261228-1205.scheimann.workers.dev';
+  const env = { MATPORT_REHEARSAL_ROUTE_CONTROL: 'enabled', MATPORT_REHEARSAL_DATA_ORIGIN: origin,
+    MATPORT_REHEARSAL_RUN_ID: '20261228-1205', MATPORT_REHEARSAL_WORKERS_SUBDOMAIN: 'scheimann',
+    MATPORT_REHEARSAL_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
+    DB: { prepare: () => ({ first: async () => ({ mode: 'pilot' }) }) } };
+  const read = (host: string) => rehearsalRouteResponse(new Request(host), {
+    ...env, MATPORT_REHEARSAL_DATA_ORIGIN: host,
+  } as unknown as Parameters<typeof rehearsalRouteResponse>[1], {});
+  assert.equal((await read(origin)).status, 200);
+  for (const invalid of [origin.replace('1205', '1206'), origin.replace('scheimann', 'other'),
+    origin.replace('-data-', '-legacy-'), 'https://production.example.test']) {
+    assert.equal((await read(invalid)).status, 503);
+  }
+});
