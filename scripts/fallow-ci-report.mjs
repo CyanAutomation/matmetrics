@@ -51,15 +51,19 @@ function hasFindingShape(finding, allowLocations = false) {
     && finding.locations.every(item => record(item) && typeof item.path === 'string');
 }
 
+function hasCountedFindings(findings, total) {
+  return count(total) && Array.isArray(findings) && findings.length === total;
+}
+
+function hasRuleSummary(summary, total) {
+  return record(summary) && count(total) && summary.total_findings === total
+    && hasValidByRule(summary.by_rule) && ruleTotal(summary.by_rule) === total;
+}
+
 function hasFindingSection(section, totalKey = 'total_findings') {
   return record(section) && section.schema_version === 1
-    && count(section[totalKey])
-    && Array.isArray(section.findings)
-    && section.findings.length === section[totalKey]
-    && record(section.summary)
-    && section.summary.total_findings === section[totalKey]
-    && hasValidByRule(section.summary.by_rule)
-    && ruleTotal(section.summary.by_rule) === section[totalKey]
+    && hasCountedFindings(section.findings, section[totalKey])
+    && hasRuleSummary(section.summary, section[totalKey])
     && section.findings.every(finding => hasFindingShape(finding, true));
 }
 
@@ -72,24 +76,29 @@ function hasAttributedFinding(finding) {
 
 function hasValidDuplication(duplication, summary) {
   if (!record(duplication) || duplication.schema_version !== 1) return false;
-  if (!Array.isArray(duplication.findings) || !record(duplication.summary)) return false;
-  const total = duplication.summary.total_findings;
-  return count(total) && total === summary.duplication_clone_groups
-    && duplication.findings.length === total
-    && hasValidByRule(duplication.summary.by_rule)
-    && ruleTotal(duplication.summary.by_rule) === total
+  const total = duplication.summary?.total_findings;
+  return total === summary.duplication_clone_groups
+    && hasCountedFindings(duplication.findings, total)
+    && hasRuleSummary(duplication.summary, total)
     && duplication.findings.every(finding => hasFindingShape(finding, true));
 }
 
+function hasRequiredHealthSections(sections) {
+  return Array.isArray(sections)
+    && ['complexity', 'vital-signs', 'css'].every(section => sections.includes(section));
+}
+
+function hasAttributedHealthFindings(findings, total) {
+  return hasCountedFindings(findings, total) && findings.every(hasAttributedFinding);
+}
+
 function hasValidHealth(health, summary) {
-  if (!record(health) || health.schema_version !== 1 || !Array.isArray(health.sections)) return false;
-  if (!['complexity', 'vital-signs', 'css'].every(section => health.sections.includes(section))) return false;
-  if (!record(health.summary) || !count(health.summary.total_findings)) return false;
-  if (health.summary.total_findings !== summary.complexity_findings) return false;
-  if (!hasValidByRule(health.summary.by_rule) || !Array.isArray(health.findings)) return false;
-  if (ruleTotal(health.summary.by_rule) !== health.summary.total_findings) return false;
-  return health.findings.length === health.summary.total_findings
-    && health.findings.every(hasAttributedFinding);
+  if (!record(health) || health.schema_version !== 1) return false;
+  const total = health.summary?.total_findings;
+  return total === summary.complexity_findings
+    && hasRequiredHealthSections(health.sections)
+    && hasRuleSummary(health.summary, total)
+    && hasAttributedHealthFindings(health.findings, total);
 }
 
 function hasValidArchitecture(architecture) {
@@ -110,19 +119,32 @@ function hasValidDiagnostics(diagnostics) {
     && (diagnostic.degrades_analysis === undefined || typeof diagnostic.degrades_analysis === 'boolean'));
 }
 
-function hasV4Sections(report) {
-  if (!hasValidSummary(report.summary)) return false;
-  if (!hasFindingSection(report.dead_code) || report.dead_code.total_findings !== report.summary.dead_code_findings) return false;
-  if (!hasValidDuplication(report.duplication, report.summary)) return false;
-  if (!hasValidHealth(report.health, report.summary) || !hasValidArchitecture(report.architecture)) return false;
-  if (report.dead_code.summary.total_findings !== report.summary.dead_code_findings) return false;
-  if (!report.dead_code.findings.every(hasAttributedFinding)) return false;
-  const hasErrors = report.dead_code.findings.some(finding =>
-    finding.severity === 'error' || finding.details?.effective_severity === 'error');
-  if (report.summary.dead_code_has_errors !== hasErrors) return false;
+function deadCodeHasErrors(findings) {
+  return findings.some(finding => finding.severity === 'error' || finding.details?.effective_severity === 'error');
+}
+
+function hasValidDeadCode(deadCode, summary) {
+  return hasFindingSection(deadCode)
+    && deadCode.total_findings === summary.dead_code_findings
+    && deadCode.findings.every(hasAttributedFinding)
+    && summary.dead_code_has_errors === deadCodeHasErrors(deadCode.findings);
+}
+
+function hasValidTypeAware(report) {
   return record(report.type_aware) && typeof report.type_aware.enabled === 'boolean'
     && (report.type_aware.version === null || typeof report.type_aware.version === 'string')
     && hasValidDiagnostics(report.workspace_diagnostics);
+}
+
+function hasV4Sections(report) {
+  if (!hasValidSummary(report.summary)) return false;
+  return [
+    hasValidDeadCode(report.dead_code, report.summary),
+    hasValidDuplication(report.duplication, report.summary),
+    hasValidHealth(report.health, report.summary),
+    hasValidArchitecture(report.architecture),
+    hasValidTypeAware(report),
+  ].every(Boolean);
 }
 
 function isAudit(report, base, head) {
@@ -208,21 +230,41 @@ function location(file, line) {
   return { path: displayIdentifier(file), line: count(line) ? line : null };
 }
 
+function findingDetails(finding) {
+  return record(finding) && record(finding.details) ? finding.details : {};
+}
+
+function findingCoordinates(finding) {
+  return record(finding) && record(finding.location) ? finding.location : {};
+}
+
 function formatLocation({ path, line }) {
   return '`' + path + (line === null ? '' : ':' + line) + '`';
 }
 
+function isWorsenedComplexity(details) {
+  return details.attribution === 'worsened';
+}
+
+function includesComplexityIdentity(details) {
+  return details.introduced === true || isWorsenedComplexity(details);
+}
+
+function complexityIdentity(finding) {
+  const details = findingDetails(finding);
+  if (!includesComplexityIdentity(details)) return null;
+  const coordinates = findingCoordinates(finding);
+  return {
+    kind: 'complexity', attribution: isWorsenedComplexity(details) ? 'worsened' : 'introduced',
+    name: displayIdentifier(details.name),
+    ...location(coordinates.path, coordinates.line),
+  };
+}
+
 function* complexityIdentities(report) {
   for (const finding of list(report.health?.findings)) {
-    const details = record(finding?.details) ? finding.details : {};
-    if (details.introduced === true || details.attribution === 'worsened') {
-      yield {
-        kind: 'complexity',
-        attribution: details.attribution === 'worsened' ? 'worsened' : 'introduced',
-        name: displayIdentifier(details.name),
-        ...location(finding.location?.path, finding.location?.line),
-      };
-    }
+    const identity = complexityIdentity(finding);
+    if (identity) yield identity;
   }
 }
 
@@ -254,16 +296,30 @@ function* duplicationIdentities(report) {
   }
 }
 
+function isIntroducedDeadCode(issue, details) {
+  return details.introduced === true || (record(issue) && issue.introduced === true);
+}
+
+function deadCodeCoordinates(issue, details) {
+  const coordinates = findingCoordinates(issue);
+  return { path: coordinates.path ?? details.path, line: coordinates.line ?? details.line };
+}
+
+function deadCodeIdentity(issue) {
+  const details = findingDetails(issue);
+  if (!isIntroducedDeadCode(issue, details)) return null;
+  const coordinates = deadCodeCoordinates(issue, details);
+  if (typeof coordinates.path !== 'string') return null;
+  return {
+    kind: 'dead_code', attribution: 'introduced', rule: displayIdentifier(issue.rule),
+    ...location(coordinates.path, coordinates.line),
+  };
+}
+
 function* deadCodeIdentities(report) {
   for (const issue of list(report.dead_code?.findings)) {
-    const details = record(issue?.details) ? issue.details : {};
-    if (details.introduced !== true && issue?.introduced !== true) continue;
-    const path = issue?.location?.path ?? details.path;
-    if (typeof path !== 'string') continue;
-    yield {
-      kind: 'dead_code', attribution: 'introduced', rule: displayIdentifier(issue.rule),
-      ...location(path, issue?.location?.line ?? details.line),
-    };
+    const identity = deadCodeIdentity(issue);
+    if (identity) yield identity;
   }
 }
 

@@ -102,7 +102,6 @@
     "high-cyclomatic-complexity": "error",
     "high-cognitive-complexity": "error",
     "high-crap-score": "error",
-    "deprecated-export-in-use": "off",
     "long-file": "error",
     "unresolved-import": "error",
     "unlisted-dependency": "error",

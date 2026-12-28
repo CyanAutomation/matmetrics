@@ -121,6 +121,73 @@ test('introduced duplication identities keep bounded clone locations and ignore 
   assert.match(summarize(result), /Introduced duplication/);
 });
 
+test('artifact projection reports introduced dead code and leaves inherited identities out', () => {
+  const report = v4Sample('fail');
+  report.dead_code.findings = [
+    { rule: 'unused-file', severity: 'error', location: { path: 'src/new.ts', line: 7 }, details: { introduced: true, effective_severity: 'error' } },
+    { rule: 'unused-export', severity: 'warn', location: { path: 'src/inherited.ts', line: 9 }, details: { introduced: false, attribution: 'inherited' } },
+  ];
+  report.dead_code.total_findings = 2;
+  report.dead_code.summary = { total_findings: 2, by_rule: { 'unused-file': 1, 'unused-export': 1 } };
+  report.summary.dead_code_findings = 2;
+  report.summary.total_findings = 2;
+  report.summary.by_rule = { 'unused-file': 1, 'unused-export': 1 };
+  report.attribution.dead_code_introduced = 1;
+  report.attribution.dead_code_inherited = 1;
+  const result = classifyAudit(report, 1, base, head);
+  assert.equal(result.label, 'Introduced findings');
+  const findings = artifactReport(result, base, head).findings;
+  assert.deepEqual(findings.filter(finding => finding.kind === 'dead_code'), [
+    { kind: 'dead_code', attribution: 'introduced', rule: 'unused-file', path: 'src/new.ts', line: 7 },
+  ]);
+});
+
+test('artifact projection keeps introduced and worsened complexity and excludes inherited findings', () => {
+  const report = v4Sample('warn');
+  report.health.findings.push({
+    rule: 'high-cognitive-complexity', location: { path: 'src/inherited.ts', line: 12 },
+    details: { name: 'inherited', introduced: false, attribution: 'inherited' },
+  });
+  report.health.summary.total_findings = 4;
+  report.health.summary.by_rule = {
+    'high-cognitive-complexity': 2, 'high-cyclomatic-complexity': 1, 'high-crap-score': 1,
+  };
+  report.summary.complexity_findings = 4;
+  report.summary.total_findings = 4;
+  report.summary.by_rule = report.health.summary.by_rule;
+  report.attribution.complexity_introduced = 1;
+  report.attribution.complexity_inherited = 1;
+  report.attribution.complexity_worsened = 2;
+  const result = classifyAudit(report, 0, base, head);
+  const findings = artifactReport(result, base, head).findings.filter(finding => finding.kind === 'complexity');
+  assert.deepEqual(findings.map(finding => [finding.name, finding.attribution]), [
+    ['choose', 'worsened'], ['choose', 'introduced'], ['choose', 'worsened'],
+  ]);
+});
+
+test('artifact projection is null-safe and keeps the dead-code details location fallback', () => {
+  const report = v4Sample();
+  const result = classifyAudit(report, 0, base, head);
+  report.dead_code.findings = [null, {
+    rule: 'unused-file', location: null,
+    details: { introduced: true, path: 'src/fallback.ts', line: 9 },
+  }];
+  report.health.findings = [null, {
+    rule: 'high-crap-score', location: null, details: null,
+  }, {
+    rule: 'high-crap-score', location: null,
+    details: { name: 'unlocated', introduced: true, attribution: 'introduced' },
+  }];
+  assert.doesNotThrow(() => artifactReport(result, base, head));
+  const findings = artifactReport(result, base, head).findings;
+  assert.deepEqual(findings.filter(finding => finding.kind === 'dead_code'), [
+    { kind: 'dead_code', attribution: 'introduced', rule: 'unused-file', path: 'src/fallback.ts', line: 9 },
+  ]);
+  assert.deepEqual(findings.filter(finding => finding.kind === 'complexity'), [
+    { kind: 'complexity', attribution: 'introduced', name: 'unlocated', path: 'unknown', line: null },
+  ]);
+});
+
 test('Fallow 4.0.1 validates complete sections and preserves raw nonzero counts', () => {
   for (const [verdict, status, label, count] of [['pass', 0, 'Clean', 0], ['warn', 0, 'Warnings', 3], ['fail', 1, 'Introduced findings', 1]]) {
     const report = v4Sample(verdict);
@@ -141,6 +208,11 @@ test('Fallow 4.0.1 malformed, partial, skipped, and degraded reports fail closed
     { ...v4Sample(), health: { ...v4Sample().health, sections: null } },
     { ...v4Sample(), health: { ...v4Sample().health, sections: ['complexity', 'vital-signs'] } },
     { ...v4Sample(), dead_code: { ...v4Sample().dead_code, findings: null } },
+    { ...v4Sample(), architecture: { ...v4Sample().architecture, findings: null } },
+    { ...v4Sample(), duplication: { ...v4Sample().duplication, summary: null } },
+    { ...v4Sample(), duplication: { ...v4Sample().duplication, summary: { total_findings: 1, by_rule: {} } } },
+    { ...v4Sample(), health: { ...v4Sample().health, summary: { total_findings: 1, by_rule: {} } } },
+    { ...v4Sample(), health: { ...v4Sample().health, findings: [{ rule: 'high-crap-score', location: { path: 'src/bad.js' }, details: null }] } },
     { ...v4Sample(), summary: { ...v4Sample().summary, total_findings: 99 } },
     { ...v4Sample(), workspace_diagnostics: null },
     { ...v4Sample(), base_snapshot_skipped: 'false' },
