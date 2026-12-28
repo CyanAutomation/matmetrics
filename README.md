@@ -84,6 +84,7 @@ other commands and protected Go API configuration.
 
 | Guide | Purpose |
 | --- | --- |
+| [API contract index](docs/api-contract-index.md) | Current route inventory, access modes, authentication, and programmatic contracts |
 | [Setup guide](SETUP.md#local-development) | Guest preview, local Workers, authentication, email, and deployment setup |
 | [Contributing](CONTRIBUTING.md) | Development, verification, and release guidance |
 | [Go tooling](go/README.md) | CLI commands and Go API authentication |
