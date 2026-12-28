@@ -41,3 +41,14 @@ test('legacy policy accepts only the explicitly pinned rehearsal run and account
   assert.equal(await allowSharedRequest(request(fresh), { ...scoped, MATPORT_REHEARSAL_WORKERS_SUBDOMAIN: '' }), false);
   assert.equal(await allowSharedRequest(request(fresh), { ...scoped, MATPORT_REHEARSAL_EXPIRES_AT: '2000-01-01' }), false);
 });
+
+test('partial run configuration never falls back to the legacy Worker', async () => {
+  const request = new Request(origin + '/api/auth/jwks');
+  assert.equal(await allowSharedRequest(request, env), true);
+  for (const partial of [
+    { MATPORT_REHEARSAL_RUN_ID: '20261228-1205' },
+    { MATPORT_REHEARSAL_WORKERS_SUBDOMAIN: 'scheimann' },
+  ]) {
+    assert.equal(await allowSharedRequest(request, { ...env, ...partial }), false);
+  }
+});
