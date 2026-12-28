@@ -43,6 +43,11 @@ See [docs/go-contract.md](./docs/go-contract.md) for the complete contract and e
 - Local development fallback: Markdown files in `data/YYYY/MM/` (ISO date directory structure).
 - Cloudflare D1: User preferences and plugin overrides, accessed through the signed data Worker
 
+## Programmatic capability parity
+
+- For each meaningful user-visible data read or domain action, provide a documented, typed, tested programmatic equivalent where appropriate. Share domain logic, validation, and authorization across callers. Do not weaken authorization, expose privileged operations outside existing authorization/trust boundaries, or add endpoints for presentation-only behavior. New features should demonstrate parity or document a concise rationale.
+- Guest data remains in browser storage; authenticated account paths use the existing GitHub/Keiko storage and signed Worker contracts. Keep local guest state out of server routes.
+
 ## Build and Test
 
 ### Frontend (Next.js)
