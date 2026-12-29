@@ -10,17 +10,229 @@ import { artifactReport, classifyAudit, summarize } from './fallow-ci-report.mjs
 
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
-const sample = verdict => ({
-  kind: 'audit', command: 'audit', schema_version: 15, verdict,
-  changed_files_count: 2, base_ref: base, head_sha: head.slice(0, 7),
-  attribution: {
-    gate: 'new-only',
-    dead_code_introduced: 0, dead_code_inherited: 12,
-    complexity_introduced: 0, complexity_inherited: 3,
-    duplication_introduced: 0, duplication_inherited: 5,
-    complexity_worsened: 1, diff_risk_introduced: 0,
-  },
-  gate_outcomes: { 'audit-verdict': { status: verdict, enforced: true } },
+function sampleByRule(deadCode, complexity) {
+  if (deadCode) return { 'unused-file': 1 };
+  if (complexity) return {
+    'high-cognitive-complexity': 1, 'high-crap-score': 1, 'high-cyclomatic-complexity': 1,
+  };
+  return {};
+}
+
+function sampleComplexityFindings(complexity) {
+  if (!complexity) return [];
+  return [
+    { rule: 'high-cyclomatic-complexity', location: { path: 'src/index.js', line: 1 }, details: { name: 'choose', introduced: false, attribution: 'worsened' } },
+    { rule: 'high-cognitive-complexity', location: { path: 'src/index.js', line: 1 }, details: { name: 'choose', introduced: true, attribution: 'introduced' } },
+    { rule: 'high-crap-score', location: { path: 'src/index.js', line: 1 }, details: { name: 'choose', introduced: false, attribution: 'worsened' } },
+  ];
+}
+
+function sampleSummary(deadCode, deadCount, complexityCount, byRule) {
+  return {
+    dead_code_findings: deadCount, dead_code_has_errors: deadCode,
+    complexity_findings: complexityCount, max_cyclomatic: complexityCount ? 5 : null,
+    duplication_clone_groups: 0, invalid_suppression_marker_findings: 0,
+    invalid_threshold_override_findings: 0, by_rule: byRule, total_findings: deadCount + complexityCount,
+  };
+}
+
+function sampleAttribution(deadCount, complexity) {
+  return {
+    gate: 'new-only', worsened: 'warn',
+    dead_code_introduced: deadCount, dead_code_inherited: 0,
+    complexity_introduced: complexity ? 1 : 0, complexity_inherited: complexity ? 2 : 0,
+    complexity_worsened: complexity ? 2 : 0,
+    duplication_introduced: 0, duplication_inherited: 0, duplication_demoted: 0,
+    invalid_suppression_marker_introduced: 0, invalid_suppression_marker_inherited: 0,
+    invalid_threshold_override_introduced: 0, invalid_threshold_override_inherited: 0,
+    styling_introduced: 0, styling_inherited: 0, diff_risk_introduced: 0,
+  };
+}
+
+function sampleDeadCode(deadCode, deadCount) {
+  const findings = deadCode ? [{ rule: 'unused-file', severity: 'error', location: { path: 'src/unused.js' }, details: { path: 'src/unused.js', introduced: true, effective_severity: 'error' } }] : [];
+  return {
+    schema_version: 1, total_findings: deadCount,
+    summary: { total_findings: deadCount, by_rule: sampleByRule(deadCode, false) },
+    findings,
+  };
+}
+
+function sampleHealth(complexityCount, byRule, findings) {
+  return {
+    schema_version: 1,
+    summary: { total_findings: complexityCount, by_rule: complexityCount ? byRule : {} },
+    sections: ['complexity', 'vital-signs', 'css'], findings,
+  };
+}
+
+function v4Sample(verdict = 'pass') {
+  const deadCode = verdict === 'fail';
+  const complexity = verdict === 'warn';
+  const deadCount = Number(deadCode);
+  const complexityCount = complexity ? 3 : 0;
+  const byRule = sampleByRule(deadCode, complexity);
+  const findings = sampleComplexityFindings(complexity);
+  return {
+    kind: 'audit', protocol_version: 1, schema_version: 1, version: '4.0.1', command: 'audit',
+    verdict, exit_code: deadCode ? 1 : 0,
+    changed_files_count: 2, base_ref: base, head_sha: head.slice(0, 7),
+    summary: sampleSummary(deadCode, deadCount, complexityCount, byRule),
+    attribution: sampleAttribution(deadCount, complexity),
+    gate_outcomes: { 'audit-verdict': { status: verdict, enforced: true } },
+    dead_code: sampleDeadCode(deadCode, deadCount),
+    duplication: { schema_version: 1, summary: { total_findings: 0, by_rule: {} }, findings: [] },
+    health: sampleHealth(complexityCount, byRule, findings),
+    architecture: { schema_version: 1, total_findings: 0, summary: { total_findings: 0, by_rule: {} }, findings: [] },
+    type_aware: { enabled: false, version: null }, workspace_diagnostics: [],
+  };
+}
+const sample = v4Sample;
+
+function duplicationSample() {
+  const report = v4Sample('warn');
+  const cloneRule = 'introduced-clone-group';
+  const locations = ['src/clone-a.ts', 'src/clone-b.ts', 'src/clone-c.ts'];
+  const clone = (fields = {}) => ({ rule: cloneRule, details: { introduced: true }, ...fields });
+  report.summary.duplication_clone_groups = 4;
+  report.summary.total_findings = 7;
+  report.summary.by_rule = { ...report.summary.by_rule, [cloneRule]: 4 };
+  report.attribution.duplication_introduced = 2;
+  report.duplication = {
+    schema_version: 1,
+    summary: { total_findings: 4, by_rule: { [cloneRule]: 4 } },
+    findings: [
+      clone({ locations: locations.map((path, index) => ({ path, line: index + 1 })) }),
+      { rule: cloneRule, location: { path: 'src/inherited.ts' }, details: { introduced: false, attribution: 'inherited' } },
+      clone({ location: { path: 'src/single.ts', line: 9 } }),
+      clone({ location: { path: 'src/empty.ts' }, locations: [] }),
+    ],
+  };
+  return report;
+}
+
+test('introduced duplication identities keep bounded clone locations and ignore inherited or empty groups', () => {
+  const result = classifyAudit(duplicationSample(), 0, base, head);
+  assert.equal(result.exit, 0);
+  const findings = artifactReport(result, base, head).findings.filter(finding => finding.kind === 'duplication');
+  assert.equal(findings.length, 2);
+  assert.deepEqual(findings[0].locations.map(location => location.path), ['src/clone-a.ts', 'src/clone-b.ts']);
+  assert.deepEqual(findings[1].locations.map(location => location.path), ['src/single.ts']);
+  assert.match(summarize(result), /Introduced duplication/);
+});
+
+test('artifact projection reports introduced dead code and leaves inherited identities out', () => {
+  const report = v4Sample('fail');
+  report.dead_code.findings = [
+    { rule: 'unused-file', severity: 'error', location: { path: 'src/new.ts', line: 7 }, details: { introduced: true, effective_severity: 'error' } },
+    { rule: 'unused-export', severity: 'warn', location: { path: 'src/inherited.ts', line: 9 }, details: { introduced: false, attribution: 'inherited' } },
+  ];
+  report.dead_code.total_findings = 2;
+  report.dead_code.summary = { total_findings: 2, by_rule: { 'unused-file': 1, 'unused-export': 1 } };
+  report.summary.dead_code_findings = 2;
+  report.summary.total_findings = 2;
+  report.summary.by_rule = { 'unused-file': 1, 'unused-export': 1 };
+  report.attribution.dead_code_introduced = 1;
+  report.attribution.dead_code_inherited = 1;
+  const result = classifyAudit(report, 1, base, head);
+  assert.equal(result.label, 'Introduced findings');
+  const findings = artifactReport(result, base, head).findings;
+  assert.deepEqual(findings.filter(finding => finding.kind === 'dead_code'), [
+    { kind: 'dead_code', attribution: 'introduced', rule: 'unused-file', path: 'src/new.ts', line: 7 },
+  ]);
+});
+
+test('artifact projection keeps introduced and worsened complexity and excludes inherited findings', () => {
+  const report = v4Sample('warn');
+  report.health.findings.push({
+    rule: 'high-cognitive-complexity', location: { path: 'src/inherited.ts', line: 12 },
+    details: { name: 'inherited', introduced: false, attribution: 'inherited' },
+  });
+  report.health.summary.total_findings = 4;
+  report.health.summary.by_rule = {
+    'high-cognitive-complexity': 2, 'high-cyclomatic-complexity': 1, 'high-crap-score': 1,
+  };
+  report.summary.complexity_findings = 4;
+  report.summary.total_findings = 4;
+  report.summary.by_rule = report.health.summary.by_rule;
+  report.attribution.complexity_introduced = 1;
+  report.attribution.complexity_inherited = 1;
+  report.attribution.complexity_worsened = 2;
+  const result = classifyAudit(report, 0, base, head);
+  const findings = artifactReport(result, base, head).findings.filter(finding => finding.kind === 'complexity');
+  assert.deepEqual(findings.map(finding => [finding.name, finding.attribution]), [
+    ['choose', 'worsened'], ['choose', 'introduced'], ['choose', 'worsened'],
+  ]);
+});
+
+test('artifact projection is null-safe and keeps the dead-code details location fallback', () => {
+  const report = v4Sample();
+  const result = classifyAudit(report, 0, base, head);
+  report.dead_code.findings = [null, {
+    rule: 'unused-file', location: null,
+    details: { introduced: true, path: 'src/fallback.ts', line: 9 },
+  }];
+  report.health.findings = [null, {
+    rule: 'high-crap-score', location: null, details: null,
+  }, {
+    rule: 'high-crap-score', location: null,
+    details: { name: 'unlocated', introduced: true, attribution: 'introduced' },
+  }];
+  assert.doesNotThrow(() => artifactReport(result, base, head));
+  const findings = artifactReport(result, base, head).findings;
+  assert.deepEqual(findings.filter(finding => finding.kind === 'dead_code'), [
+    { kind: 'dead_code', attribution: 'introduced', rule: 'unused-file', path: 'src/fallback.ts', line: 9 },
+  ]);
+  assert.deepEqual(findings.filter(finding => finding.kind === 'complexity'), [
+    { kind: 'complexity', attribution: 'introduced', name: 'unlocated', path: 'unknown', line: null },
+  ]);
+});
+
+test('Fallow 4.0.1 validates complete sections and preserves raw nonzero counts', () => {
+  for (const [verdict, status, label, count] of [['pass', 0, 'Clean', 0], ['warn', 0, 'Warnings', 3], ['fail', 1, 'Introduced findings', 1]]) {
+    const report = v4Sample(verdict);
+    const result = classifyAudit(report, status, base, head);
+    assert.equal(result.label, label);
+    assert.equal(result.exit, 0);
+    assert.match(summarize(result), new RegExp('\\| Total findings \\| ' + count));
+  }
+});
+
+test('Fallow 4.0.1 malformed, partial, skipped, and degraded reports fail closed', () => {
+  const invalid = [
+    { ...v4Sample(), protocol_version: 2 },
+    { ...v4Sample(), version: '4.0.0' },
+    { ...v4Sample(), exit_code: 1 },
+    { ...v4Sample(), summary: null },
+    { ...v4Sample(), dead_code: null },
+    { ...v4Sample(), health: { ...v4Sample().health, sections: null } },
+    { ...v4Sample(), health: { ...v4Sample().health, sections: ['complexity', 'vital-signs'] } },
+    { ...v4Sample(), dead_code: { ...v4Sample().dead_code, findings: null } },
+    { ...v4Sample(), architecture: { ...v4Sample().architecture, findings: null } },
+    { ...v4Sample(), duplication: { ...v4Sample().duplication, summary: null } },
+    { ...v4Sample(), duplication: { ...v4Sample().duplication, summary: { total_findings: 1, by_rule: {} } } },
+    { ...v4Sample(), health: { ...v4Sample().health, summary: { total_findings: 1, by_rule: {} } } },
+    { ...v4Sample(), health: { ...v4Sample().health, findings: [{ rule: 'high-crap-score', location: { path: 'src/bad.js' }, details: null }] } },
+    { ...v4Sample(), summary: { ...v4Sample().summary, total_findings: 99 } },
+    { ...v4Sample(), workspace_diagnostics: null },
+    { ...v4Sample(), base_snapshot_skipped: 'false' },
+    { ...v4Sample(), workspace_diagnostics: [{ kind: 'source-parse-degraded' }] },
+    { ...v4Sample(), workspace_diagnostics: [{ kind: 'base_snapshot_skipped', message: 'skipped' }] },
+    { ...v4Sample(), base_snapshot_skipped: true },
+    { ...v4Sample(), type_aware: null },
+    { ...v4Sample(), gate_outcomes: { 'audit-verdict': { status: 'pass', enforced: true }, skipped: { status: 'skipped', enforced: false } } },
+  ];
+  for (const report of invalid) {
+    assert.doesNotThrow(() => classifyAudit(report, 0, base, head));
+    assert.equal(classifyAudit(report, 0, base, head).exit, 2);
+  }
+  for (const report of [null, undefined, 'bad-json-shape', []]) {
+    assert.doesNotThrow(() => classifyAudit(report, 0, base, head));
+    assert.equal(classifyAudit(report, 0, base, head).exit, 2);
+  }
+  for (const [actualBase, actualHead] of [['a'.repeat(39), head], ['A'.repeat(40), head], [base, 'b'.repeat(41)], [base, 'g'.repeat(40)], [null, head], [base, null]]) {
+    assert.equal(classifyAudit(v4Sample(), 0, actualBase, actualHead).exit, 2);
+  }
 });
 
 test('clean, warnings and introduced findings are distinct advisory outcomes', () => {
@@ -28,7 +240,7 @@ test('clean, warnings and introduced findings are distinct advisory outcomes', (
     const result = classifyAudit(sample(verdict), status, base, head);
     assert.equal(result.label, label);
     assert.equal(result.exit, 0);
-    assert.match(summarize(result), /Dead code \| 0 \| 12/);
+    assert.match(summarize(result), /Dead code \| [01] \| 0/);
   }
 });
 
@@ -63,25 +275,37 @@ test('runner errors, malformed/missing reports and mismatched verdicts fail visi
   }
 });
 
-test('optional styling is shown as not reported, independently of a measured zero', () => {
+test('v4 distinguishes measured zero styling from skipped analyses', () => {
   const report = sample('pass');
-  assert.match(summarize(classifyAudit(report, 0, base, head)), /Styling \| Not reported \| Not reported/);
-  report.attribution.styling_introduced = 0;
-  assert.match(summarize(classifyAudit(report, 0, base, head)), /Styling \| 0 \| Not reported/);
+  const summary = summarize(classifyAudit(report, 0, base, head));
+  assert.match(summary, /Styling \| 0 \| 0/);
+  assert.match(summary, /Health sections: complexity, vital-signs, css\./);
+  delete report.workspace_diagnostics;
+  assert.equal(classifyAudit(report, 0, base, head).label, 'Clean');
+  report.workspace_diagnostics = [];
+  report.workspace_diagnostics = [
+    { kind: 'boundaries-not-configured', message: 'not configured' },
+    { kind: 'rule-packs-not-configured', message: 'not configured' },
+  ];
+  const noted = summarize(classifyAudit(report, 0, base, head));
+  assert.match(noted, /Not evaluated: architecture boundaries/);
+  assert.match(noted, /Not evaluated: rule-pack policy/);
+  assert.match(noted, /Type-aware analysis: not enabled/);
 });
 
-test('known optional gate statuses permit explicitly unenforced or skipped outcomes', () => {
+test('unenforced optional failures remain visible and skipped gate work fails closed', () => {
   const report = sample('pass');
   report.gate_outcomes.extra = { status: 'fail', enforced: false };
-  report.gate_outcomes.skipped = { status: 'skipped', enforced: false };
   assert.equal(classifyAudit(report, 0, base, head).label, 'Clean');
+  report.gate_outcomes.skipped = { status: 'skipped', enforced: false };
+  assert.equal(classifyAudit(report, 0, base, head).exit, 2);
 });
 
 test('degrading analysis diagnostics fail closed without blocking informational diagnostics', () => {
   const report = sample('pass');
-  report.dead_code = { workspace_diagnostics: [{ kind: 'boundaries-not-configured' }] };
+  report.workspace_diagnostics = [{ kind: 'boundaries-not-configured', message: 'not configured' }];
   assert.equal(classifyAudit(report, 0, base, head).exit, 0);
-  report.dead_code.workspace_diagnostics.push({ kind: 'source-parse-degraded', degrades_analysis: true });
+  report.workspace_diagnostics.push({ kind: 'source-parse-degraded', message: 'degraded', degrades_analysis: true });
   assert.equal(classifyAudit(report, 0, base, head).exit, 2);
 });
 
@@ -160,23 +384,45 @@ test('CLI logs captured tool diagnostics with workflow commands disabled', () =>
 
 test('structured artifact and examples are bounded, attributed, and command-safe', () => {
   const report = sample('warn');
-  report.version = '3.59.1';
-  report.complexity = { findings: [
-    { introduced: false, attribution: 'inherited', path: 'src/inherited.js', name: 'inherited' },
-    { introduced: false, attribution: 'worsened', path: 'src/a.js', line: 4, name: 'f\n::error::bad`', raw: 'SECRET_FRAGMENT' },
-    ...Array.from({ length: 210 }, (_, i) => ({ introduced: true, path: 'src/b.js', line: i + 1, name: 'newFn' + i })),
+  const complexityFindings = [
+    { rule: 'high-cyclomatic-complexity', location: { path: 'src/a.js', line: 4 }, details: { introduced: false, attribution: 'worsened', name: 'f\n::error::bad`' }, raw: 'SECRET_FRAGMENT' },
+    ...Array.from({ length: 210 }, (_, i) => ({ rule: 'high-cognitive-complexity', location: { path: 'src/b.js', line: i + 1 }, details: { introduced: true, attribution: 'introduced', name: 'newFn' + i } })),
+  ];
+  report.health.findings = complexityFindings;
+  report.health.summary.total_findings = complexityFindings.length;
+  report.health.summary.by_rule = { 'high-cognitive-complexity': 210, 'high-cyclomatic-complexity': 1 };
+  report.summary.complexity_findings = complexityFindings.length;
+  report.summary.total_findings = complexityFindings.length;
+  report.summary.by_rule = { ...report.health.summary.by_rule };
+  report.attribution.complexity_introduced = 210;
+  report.attribution.complexity_inherited = 0;
+  report.attribution.complexity_worsened = 1;
+  report.duplication = { schema_version: 1, summary: { total_findings: 1, by_rule: { 'introduced-clone-group': 1 } }, findings: [
+    { rule: 'introduced-clone-group', introduced: true, location: { path: 'src/c.js', line: 3 }, fragment: 'SECRET_FRAGMENT' },
   ] };
-  report.duplication = { clone_groups: [{ introduced: true, instances: [{ file: 'src/c.js', start_line: 3, fragment: 'SECRET_FRAGMENT' }] }] };
-  report.dead_code = { unused_files: [{ introduced: true, path: 'src/unused.js', actions: ['SECRET_FRAGMENT'] }] };
+  report.summary.duplication_clone_groups = 1;
+  report.summary.total_findings++;
+  report.summary.by_rule['introduced-clone-group'] = 1;
+  report.attribution.duplication_introduced = 1;
+  report.dead_code = { schema_version: 1, total_findings: 1, summary: { total_findings: 1, by_rule: { 'unused-file': 1 } }, findings: [
+    { rule: 'unused-file', severity: 'error', location: { path: 'src/unused.js' }, details: { introduced: true, path: 'src/unused.js' }, actions: ['SECRET_FRAGMENT'] },
+  ] };
+  report.summary.dead_code_findings = 1;
+  report.summary.dead_code_has_errors = true;
+  report.summary.total_findings++;
+  report.summary.by_rule['unused-file'] = 1;
+  report.attribution.dead_code_introduced = 1;
   const result = classifyAudit(report, 0, base, head);
   const artifact = artifactReport(result, base, head);
   assert.equal(artifact.head_sha, head);
-  assert.equal(artifact.fallow_version, '3.59.1');
+  assert.equal(artifact.fallow_version, '4.0.1');
   assert.equal(artifact.verdict, 'warn');
   assert.equal(artifact.findings.length, 200);
   assert.equal(artifact.findings_truncated, true);
   assert.equal(artifact.findings[0].attribution, 'worsened');
   assert.equal(artifact.findings[0].path, 'src/a.js');
+  assert.equal(artifact.total_findings, 213);
+  assert.equal(artifact.type_aware, 'not enabled');
   assert.doesNotMatch(JSON.stringify(artifact), /SECRET_FRAGMENT|::error::|src\/inherited/);
   const summary = summarize(result);
   assert.equal(summary.match(/^- (?:Worsened|Introduced) complexity:/gm).length, 10);
@@ -193,7 +439,7 @@ test('real locked Fallow audits verify clean, warnings, findings and execution e
   const env = { ...process.env, GITHUB_STEP_SUMMARY: path('summary.md') };
   const existing = [
     'function choose(x) {',
-    ...Array.from({ length: 4 }, (_, i) => '  if (x === ' + i + ') return ' + i + ';'),
+    ...Array.from({ length: 3 }, (_, i) => '  if (x === ' + i + ') return ' + i + ';'),
     '  return -1;',
     '}',
     'console.log(choose(Number(process.argv[2])));',
@@ -206,7 +452,7 @@ test('real locked Fallow audits verify clean, warnings, findings and execution e
     return git('rev-parse', 'HEAD');
   };
   const audit = ref => spawnSync(process.execPath,
-    [fallow, 'audit', '--base', ref, '--gate', 'new-only', '--format', 'json'], { cwd: dir, encoding: 'utf8', env });
+    [fallow, 'audit', '--config', '.fallowrc.v4.json', '--base', ref, '--gate', 'new-only', '--format', 'json'], { cwd: dir, encoding: 'utf8', env });
   const runReporter = (input, status, baseRef, headRef, artifact) =>
     spawnSync(process.execPath, [script, input, String(status), baseRef, headRef, artifact], { cwd: dir, encoding: 'utf8', env });
   try {
@@ -216,13 +462,21 @@ test('real locked Fallow audits verify clean, warnings, findings and execution e
     mkdirSync(path('src'));
     mkdirSync(path('node_modules')); // no fixture dependencies
     writeFileSync(path('package.json'), JSON.stringify({ name: 'audit-fixture', private: true, type: 'module', main: 'src/index.js' }));
-    writeFileSync(path('.fallowrc.json'), JSON.stringify({ entry: ['src/index.js'], health: { maxCognitive: 3, maxCyclomatic: 3 } }));
-    git('add', 'package.json', '.fallowrc.json');
+    writeFileSync(path('.fallowrc.v4.json'), JSON.stringify({
+      minimumVersion: '4.0.1', entry: ['src/index.js'],
+      health: { maxCognitive: 3, maxCyclomatic: 3, maxCrap: 30 },
+      rules: {
+        'unused-file': 'error', 'high-cyclomatic-complexity': 'error',
+        'high-cognitive-complexity': 'warn', 'high-crap-score': 'warn',
+      },
+      duplication: { mode: 'exact', ignoreSymlinks: false, tests: { ignore: false }, ignore: [] },
+    }));
+    git('add', 'package.json', '.fallowrc.v4.json');
     const baseRef = commit('base', existing);
 
     const cases = [
       { label: 'clean', expected: 'pass', status: 0, source: existing.replace('console.log', 'console.info') },
-      { label: 'warn', expected: 'warn', status: 0, source: existing.replace('  return -1;', '  if (x === 4) return 4;\n  return -1;') },
+      { label: 'warn', expected: 'warn', status: 0, source: existing.replace('  return -1;', '  if (x === 3) return 3;\n  return -1;') },
       { label: 'fail', expected: 'fail', status: 1, source: existing, orphan: true },
     ];
     for (const fixture of cases) {
@@ -234,6 +488,15 @@ test('real locked Fallow audits verify clean, warnings, findings and execution e
       const report = JSON.parse(run.stdout);
       assert.equal(report.verdict, fixture.expected);
       assert.equal(report.version, expectedVersion);
+      assert.equal(report.protocol_version, 1);
+      assert.equal(report.schema_version, 1);
+      assert.equal(report.exit_code, run.status);
+      assert.equal(report.summary.total_findings,
+        report.summary.dead_code_findings + report.summary.complexity_findings
+          + report.summary.duplication_clone_groups + report.summary.invalid_suppression_marker_findings
+          + report.summary.invalid_threshold_override_findings);
+      assert.equal(report.dead_code.findings.length, report.summary.dead_code_findings);
+      assert.equal(report.health.findings.length, report.summary.complexity_findings);
       const input = path(fixture.label + '.json');
       const output = path(fixture.label + '-artifact.json');
       writeFileSync(input, run.stdout);
@@ -243,8 +506,17 @@ test('real locked Fallow audits verify clean, warnings, findings and execution e
       assert.equal(retained.verdict, fixture.expected);
       assert.equal(retained.base_ref, baseRef);
       assert.equal(retained.head_sha, headRef);
-      if (fixture.expected === 'warn') assert.ok(retained.findings.some(finding => finding.attribution === 'worsened' && finding.name === 'choose'));
-      if (fixture.expected === 'fail') assert.ok(retained.findings.some(finding => finding.kind === 'dead_code' && finding.path === 'src/unused.js'));
+      if (fixture.expected === 'warn') {
+        assert.ok(retained.findings.some(finding => finding.attribution === 'worsened' && finding.name === 'choose'));
+        assert.equal(report.summary.total_findings, 3);
+        assert.equal(report.attribution.complexity_introduced, 1, JSON.stringify(report.attribution));
+        assert.equal(report.attribution.complexity_worsened, 2, JSON.stringify(report.attribution));
+      }
+      if (fixture.expected === 'fail') {
+        assert.ok(retained.findings.some(finding => finding.kind === 'dead_code' && finding.path === 'src/unused.js'));
+        assert.equal(report.summary.dead_code_findings, 1);
+        assert.equal(report.attribution.dead_code_introduced, 1);
+      }
       // Retention errors fail even when the underlying audit is valid.
       assert.equal(runReporter(input, run.status, baseRef, headRef, output).status, 2);
     }

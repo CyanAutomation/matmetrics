@@ -14,9 +14,9 @@ Use Fallow when asked to inspect JavaScript or TypeScript code health, dead code
 
 ## Use the repository version
 
-Fallow is a project dependency. Run it through npm exec so the installed repository version is used. Check package.json and the lockfile if command behavior or output fields matter. Read the project’s Fallow configuration, if present, before changing it.
+MatMetrics pins Fallow 4.0.1 for changed-code advisory audits and keeps a `fallow-legacy` alias pinned to 3.59.1 for its coverage health policy. Use `npm run fallow:audit` or `npm run fallow:staged` for changed-code work; those scripts invoke the explicit root package path and `.fallowrc.v4.json`. Use `npm run health:coverage` for the existing coverage health check; it invokes `node node_modules/fallow-legacy/bin/fallow --coverage coverage/coverage-final.json` with `.fallowrc.json`.
 
-For a changed-code audit, use the project base ref and Fallow’s audit command, for example: npm exec -- fallow audit --changed-since main --ci. For structured findings, request JSON output and parse the documented envelope rather than scraping human output.
+For CI changed-code reports, use the actual comparison commits and request JSON output. The reporter accepts only Fallow 4.0.1 protocol 1/schema 1, verifies the complete report and count relationships, and fails closed on invalid SHAs, malformed or degraded data, skipped gates, or a skipped base snapshot. It discloses analyses that are not configured rather than presenting them as measured. Read [docs/fallow-v4-adoption.md](../../../docs/fallow-v4-adoption.md) before changing either config or the legacy coverage path.
 
 ## Handle results and exit codes
 
