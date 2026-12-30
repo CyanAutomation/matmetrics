@@ -23,6 +23,18 @@ isolated frontend, fixed canary and a window of at most 30 minutes. Set
 isolated Worker. Keep passkey routes off. The bundle is for the named legacy
 Worker only; bind it to the same exact app D1 as the Data Worker.
 
+For the named Vercel Preview frontend, also set both non-secret scope values
+`MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME` and
+`MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG` on the isolated Worker. Pin
+`MATMETRICS_AUTH_FRONTEND_ORIGIN` to that Preview deployment's immutable
+generated URL, and set the Worker-only operator marker `VERCEL_ENV=preview`
+in its Wrangler `vars` or isolated Cloudflare environment. Cloudflare does
+not inject Vercel metadata; this marker does not prove the deployment target.
+Do not set these rehearsal values on the production Worker. MatPort's verified
+deployment readback and empty-alias check remain authoritative. Details and
+the matching Vercel-side checks are in the
+[Preview-origin contract](../../../docs/architecture/legacy-history-preview-origin.md).
+
 For Access, configure Service Auth policies for the four exact Worker origins,
 with no wildcard or bypass policy. Use separate tokens for the Vercel server,
 Keiko JWKS reader and Mac mini operator. Limit the Keiko token to the two auth

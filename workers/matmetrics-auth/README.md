@@ -52,6 +52,17 @@ matching Cloudflare environment:
 - `MATMETRICS_AUTH_PUBLIC_URL`: public origin used for Better Auth links and
   cookies. It may be a separate stable auth-service origin.
 - `MATMETRICS_AUTH_FRONTEND_ORIGIN`: exact trusted browser origin.
+- `MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME` and
+  `MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG`: optional, non-secret scope for the
+  synthetic legacy-history Preview. Set both only on the isolated Preview
+  project and its isolated legacy Auth Worker. The Worker also requires
+  `MATMETRICS_AUTH_FRONTEND_ORIGIN` to pin the exact immutable Preview URL;
+  empty or mismatched scope values fail closed. See the
+  [Preview-origin contract](../../docs/architecture/legacy-history-preview-origin.md).
+- `VERCEL_ENV=preview`: a non-secret, operator-supplied marker required for the
+  named Preview path on the isolated legacy Auth Worker. Cloudflare does not
+  inject this Vercel variable. The rehearsal template sets it in `vars`; do
+  not set it on the production Worker. It is not proof of Vercel target.
 - `MATMETRICS_AUTH_ADDITIONAL_FRONTEND_ORIGINS`: optional comma-separated list
   of additional exact first-party browser origins. Every origin must use HTTPS
   in production and be within the configured passkey RP ID. Keep this unset
