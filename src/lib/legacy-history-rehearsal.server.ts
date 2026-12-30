@@ -1,6 +1,7 @@
 // Read-only GitHub contents contract for one disposable rehearsal canary.
 // The reserved owner is never sent to GitHub, even when the fixture is disabled.
 import type { GitHubConfig } from './types';
+import { isConfiguredMatMetricsPreviewOrigin } from './rehearsal-vercel-preview-origin.mjs';
 
 const owner = 'synthetic-rehearsal';
 const repo = 'legacy-history-fixture';
@@ -35,16 +36,23 @@ export function isReservedLegacyFixture(config: GitHubConfig | undefined): boole
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
+function isIsolatedPreviewOrigin(origin: string, env: Environment): boolean {
+  if (env.VERCEL !== '1' || env.VERCEL_ENV !== 'preview') return false;
+  let url: URL;
+  try { url = new URL(origin); } catch { return false; }
+  return url.origin === origin && url.protocol === 'https:' && !url.port &&
+    url.hostname === env.VERCEL_URL &&
+    (/^matmetrics-legacy-fixture-[a-z0-9-]+\.vercel\.app$/.test(url.hostname) ||
+      isConfiguredMatMetricsPreviewOrigin(origin, env));
+}
+
 function isIsolatedFixtureOrigin(origin: string, env: Environment): boolean {
   let url: URL;
   try { url = new URL(origin); } catch { return false; }
   if (url.origin !== origin) return false;
   const localTest = env.NODE_ENV === 'test' && !env.VERCEL && !env.VERCEL_ENV &&
     url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname);
-  const isolatedPreview = env.VERCEL === '1' && env.VERCEL_ENV === 'preview' &&
-    url.protocol === 'https:' && !url.port && url.hostname === env.VERCEL_URL &&
-    /^matmetrics-legacy-fixture-[a-z0-9-]+\.vercel\.app$/.test(url.hostname);
-  return localTest || isolatedPreview;
+  return localTest || isIsolatedPreviewOrigin(origin, env);
 }
 
 function createContentsTransport(): typeof fetch {

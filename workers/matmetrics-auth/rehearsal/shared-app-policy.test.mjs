@@ -52,3 +52,48 @@ test('partial run configuration never falls back to the legacy Worker', async ()
     assert.equal(await allowSharedRequest(request, { ...env, ...partial }), false);
   }
 });
+
+test('legacy Auth Worker accepts the same explicitly configured MatPort Preview project and team', async () => {
+  const project = 'matport-gate-20261230-1810';
+  const team = 'cyanautomations-projects';
+  const host = `${project}-app123-${team}.vercel.app`;
+  const previewOrigin = `https://${host}`;
+  const previewEnv = {
+    ...env,
+    VERCEL_ENV: 'preview',
+    MATMETRICS_AUTH_FRONTEND_ORIGIN: previewOrigin,
+    MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: project,
+    MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: team,
+  };
+  assert.equal(await allowSharedRequest(new Request(origin + '/api/auth/jwks'), previewEnv), true);
+
+  for (const [frontend, overrides] of [
+    [`https://${project}-app123-other-team.vercel.app`, {}],
+    [`https://other-project-app123-${team}.vercel.app`, {}],
+    [`https://${project}.vercel.app`, {}],
+    [`https://${project}-${team}.vercel.app`, {}],
+    [`https://${project}-app123-${team}.vercel.app.attacker.test`, {}],
+    [`http://${project}-app123-${team}.vercel.app`, {}],
+    [`https://${project}-app123-${team}.vercel.app:444`, {}],
+    [previewOrigin + '/path', {}],
+    [previewOrigin + '?unexpected=1', {}],
+    [`https://${project}-prod123-${team}.vercel.app`, { VERCEL_ENV: 'production' }],
+    ['https://matmetrics-teal.vercel.app', {}],
+    [previewOrigin, { MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: 'other-project' }],
+    [previewOrigin, { MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: '' }],
+    [previewOrigin, { MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: 'other-team' }],
+    [previewOrigin, { MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: '' }],
+    [previewOrigin, { MATMETRICS_REHEARSAL_FAKE_EMAILS: 'false' }],
+    [previewOrigin, { MATPORT_ONE_ACCOUNT_GATE_MODE: 'off' }],
+    [previewOrigin, { MATPORT_GATE_CANONICAL_ID: '' }],
+    [previewOrigin, { MATPORT_REHEARSAL_EXPIRES_AT: '2000-01-01T00:00:00Z' }],
+  ]) {
+    assert.equal(await allowSharedRequest(new Request(origin + '/api/auth/jwks'), {
+      ...previewEnv, MATMETRICS_AUTH_FRONTEND_ORIGIN: frontend, ...overrides,
+    }), false, `unexpectedly accepted ${frontend} with ${JSON.stringify(overrides)}`);
+  }
+  const signIn = new Request(origin + '/api/auth/sign-in/email', {
+    method: 'POST', body: JSON.stringify({ email: 'real-account@example.com', password: 'test-password' }),
+  });
+  assert.equal(await allowSharedRequest(signIn, previewEnv), false);
+});

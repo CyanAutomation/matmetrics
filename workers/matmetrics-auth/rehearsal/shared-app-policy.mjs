@@ -1,4 +1,5 @@
 import { isRehearsalWorkerOrigin } from '../../../src/lib/rehearsal-worker-origin.mjs';
+import { isConfiguredMatMetricsPreviewOrigin } from '../../../src/lib/rehearsal-vercel-preview-origin.mjs';
 
 const canary = 'synthetic-canary@example.test';
 const routes = new Map([
@@ -34,12 +35,16 @@ async function smallJson(request) {
 
 export async function allowSharedRequest(request, env) {
   const url = new URL(request.url);
+  const frontendOrigin = env.MATMETRICS_AUTH_FRONTEND_ORIGIN ?? '';
+  const fixedPreviewOrigin = /^https:\/\/matmetrics-legacy-fixture-[a-z0-9-]+\.vercel\.app$/.test(frontendOrigin);
+  const configuredPreviewOrigin = isConfiguredMatMetricsPreviewOrigin(frontendOrigin, env);
   const remaining = Date.parse(env.MATPORT_REHEARSAL_EXPIRES_AT ?? '') - Date.now();
   if (env.MATMETRICS_REHEARSAL_FAKE_EMAILS !== 'true' ||
       !Number.isFinite(remaining) || remaining <= 0 || remaining > 30 * 60_000 ||
       url.origin !== env.MATMETRICS_AUTH_PUBLIC_URL ||
       !isRehearsalWorkerOrigin(url.origin, ['legacy'], env) ||
-      !/^https:\/\/matmetrics-legacy-fixture-[a-z0-9-]+\.vercel\.app$/.test(env.MATMETRICS_AUTH_FRONTEND_ORIGIN ?? '') ||
+      (env.VERCEL_ENV !== undefined && env.VERCEL_ENV !== 'preview') ||
+      (!fixedPreviewOrigin && !configuredPreviewOrigin) ||
       !['pilot', 'rollback'].includes(env.MATPORT_ONE_ACCOUNT_GATE_MODE) ||
       !/^[A-Za-z0-9_-]{1,255}$/.test(env.MATPORT_GATE_CANONICAL_ID ?? '') ||
       routes.get(url.pathname) !== request.method) return false;

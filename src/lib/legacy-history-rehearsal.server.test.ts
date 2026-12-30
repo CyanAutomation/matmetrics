@@ -35,6 +35,48 @@ test('the synthetic transport is confined to the expiring isolated preview or lo
   assert.equal(legacyFixtureTransport({ ...config, repo: 'other' }, canary, preview, env, now), undefined);
 });
 
+test('the named MatPort Preview project is accepted only with its configured project and team', () => {
+  const now = Date.now();
+  const project = 'matport-gate-20261230-1810';
+  const team = 'cyanautomations-projects';
+  const host = `${project}-app123-${team}.vercel.app`;
+  const preview = `https://${host}`;
+  const env = {
+    VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_URL: host,
+    MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: project,
+    MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: team,
+    MATMETRICS_LEGACY_HISTORY_REHEARSAL: 'enabled',
+    MATMETRICS_LEGACY_HISTORY_EXPIRES_AT: new Date(now + 60_000).toISOString(),
+    MATPORT_ONE_ACCOUNT_GATE_MODE: 'pilot',
+  };
+  assert.equal(typeof legacyFixtureTransport(config, canary, preview, env, now), 'function');
+
+  const rejected: Array<[string, Partial<typeof env>]> = [
+    [`https://${project}-app123-other-team.vercel.app`, {}],
+    [`https://other-project-app123-${team}.vercel.app`, {}],
+    [`https://${project}.vercel.app`, {}],
+    [`https://${project}-${team}.vercel.app`, {}],
+    [`https://${project}-app123-${team}.vercel.app.attacker.test`, {}],
+    [`http://${project}-app123-${team}.vercel.app`, {}],
+    [`https://${project}-app123-${team}.vercel.app:444`, {}],
+    [`https://${project}-app123-${team}.vercel.app/path`, {}],
+    [`${preview}?unexpected=1`, {}],
+    [`https://${project}-prod123-${team}.vercel.app`, { VERCEL_ENV: 'production' }],
+    [preview, { VERCEL_ENV: 'production' }],
+    [preview, { VERCEL_URL: `${project}-other123-${team}.vercel.app` }],
+    [preview, { MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: 'other-project' }],
+    [preview, { MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: 'other-team' }],
+    [preview, { MATPORT_ONE_ACCOUNT_GATE_MODE: 'off' }],
+    [preview, { MATMETRICS_LEGACY_HISTORY_REHEARSAL: '' }],
+    [preview, { MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: '' }],
+  ];
+  for (const [origin, overrides] of rejected) {
+    assert.equal(legacyFixtureTransport(config, canary, origin, { ...env, ...overrides }, now), undefined,
+      `unexpectedly accepted ${origin} with ${JSON.stringify(overrides)}`);
+  }
+  assert.equal(legacyFixtureTransport(config, 'real-account-id', preview, env, now), undefined);
+});
+
 test('the real session-list handler reads only the canary fixture and routes the pilot to Keiko', async () => {
   const legacy = 'https://legacy-history.example.test';
   const pilot = 'https://pilot-history.example.test';
@@ -45,6 +87,8 @@ test('the real session-list handler reads only the canary fixture and routes the
   const pilotId = 'synthetic-pilot-history';
   const env: Record<string, string | undefined> = {
     NODE_ENV: 'test', VERCEL: undefined, VERCEL_ENV: undefined, VERCEL_URL: undefined,
+    MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: undefined,
+    MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: undefined,
     GITHUB_TOKEN: undefined, MATMETRICS_AUTH_TEST_MODE: 'false',
     MATMETRICS_LEGACY_HISTORY_OPERATOR_TOKEN: 'a'.repeat(43),
     MATMETRICS_LEGACY_HISTORY_REHEARSAL: 'enabled',
@@ -149,6 +193,22 @@ test('the real session-list handler reads only the canary fixture and routes the
     await assert.rejects(scanSessionsFromGitHub(config), PersistentSessionStorageUnavailableError);
     await assert.rejects(createSessionForConfig({ id: 'synthetic', date: '2025-11-29',
       category: 'Technical', effort: 2, techniques: [] }, config), PersistentSessionStorageUnavailableError);
+
+    const previewHost = 'matport-gate-20261230-1810-app123-cyanautomations-projects.vercel.app';
+    requestedRepo = config;
+    Object.assign(process.env, {
+      VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_URL: previewHost,
+      MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: 'matport-gate-20261230-1810',
+      MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: 'cyanautomations-projects',
+    });
+    const previewReadiness = (token: string) => legacyHistoryReadiness(new NextRequest(
+      `https://${previewHost}/api/internal/legacy-history-rehearsal/ready`,
+      { headers: { authorization: `Bearer ${token}` } },
+    ));
+    assert.equal((await previewReadiness('b'.repeat(43))).status, 404);
+    const previewReady = await previewReadiness('a'.repeat(43));
+    assert.equal(previewReady.status, 200);
+    assert.deepEqual(await previewReady.json(), { ready: true });
     assert.ok(outbound.every(url => new URL(url).hostname !== 'api.github.com'));
   } finally {
     globalThis.fetch = originalFetch;
