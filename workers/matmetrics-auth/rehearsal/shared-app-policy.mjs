@@ -37,7 +37,8 @@ export async function allowSharedRequest(request, env) {
   const url = new URL(request.url);
   const frontendOrigin = env.MATMETRICS_AUTH_FRONTEND_ORIGIN ?? '';
   const fixedPreviewOrigin = /^https:\/\/matmetrics-legacy-fixture-[a-z0-9-]+\.vercel\.app$/.test(frontendOrigin);
-  const configuredPreviewOrigin = isConfiguredMatMetricsPreviewOrigin(frontendOrigin, env);
+  const configuredPreviewOrigin = env.VERCEL_ENV === 'preview' &&
+    isConfiguredMatMetricsPreviewOrigin(frontendOrigin, env);
   const remaining = Date.parse(env.MATPORT_REHEARSAL_EXPIRES_AT ?? '') - Date.now();
   if (env.MATMETRICS_REHEARSAL_FAKE_EMAILS !== 'true' ||
       !Number.isFinite(remaining) || remaining <= 0 || remaining > 30 * 60_000 ||

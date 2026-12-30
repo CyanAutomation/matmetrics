@@ -63,6 +63,7 @@ test('the named MatPort Preview project is accepted only with its configured pro
     [`${preview}?unexpected=1`, {}],
     [`https://${project}-prod123-${team}.vercel.app`, { VERCEL_ENV: 'production' }],
     [preview, { VERCEL_ENV: 'production' }],
+    // A matching hostname shape is not enough when the runtime's exact pin differs.
     [preview, { VERCEL_URL: `${project}-other123-${team}.vercel.app` }],
     [preview, { MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME: 'other-project' }],
     [preview, { MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: 'other-team' }],

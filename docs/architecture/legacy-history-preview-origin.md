@@ -28,20 +28,26 @@ slug. The MatMetrics settings below keep the project name and the hostname
 slug needed by both local guards.
 
 The Vercel app guard requires `VERCEL=1`, `VERCEL_ENV=preview`, and an exact
-match between the request origin and `VERCEL_URL`. The hostname must follow
-Vercel's immutable deployment shape
-`<project>-<deployment-label>-<team>.vercel.app`, with the configured project
-prefix and exact team suffix. Project aliases such as
-`<project>.vercel.app` and `<project>-<team>.vercel.app`, custom domains,
-production origins, extra suffixes, and malformed URLs are rejected.
+match between the request origin and `VERCEL_URL`. The shared hostname parser
+checks for a deployment-label-shaped segment between the configured project
+and team. That shape check rejects bare project aliases such as
+`<project>.vercel.app`, but it cannot by itself distinguish an immutable
+deployment URL from every Vercel-generated branch alias. The app-side exact
+`VERCEL_URL` match, plus MatPort's verified deployment metadata readback, is
+the authority: confirm the expected project and team, deployment ID,
+`target: null`, and an empty alias list before readiness. Tests cover a
+request-origin and `VERCEL_URL` pin mismatch. Custom domains, wrong project or
+team, extra suffixes, and malformed URLs also fail the parser.
 
 The legacy Auth Worker uses the same two scope values and requires
-`MATMETRICS_AUTH_FRONTEND_ORIGIN` to be the exact immutable Preview origin. It
-does not call Vercel or infer deployment metadata; the pinned origin prevents
-other hosts from using the synthetic auth routes. A Vercel `VERCEL_ENV` value
-is rejected by the Worker policy unless it is `preview`. The MatPort readiness
-workflow separately checks the Preview deployment ID, project/team readback,
-`target: null`, and an empty alias list before invoking readiness.
+`MATMETRICS_AUTH_FRONTEND_ORIGIN` to be pinned to the exact origin verified by
+that readback. It does not call Vercel or infer deployment metadata. For this
+named Preview path, also set the Worker-only non-secret marker
+`VERCEL_ENV=preview`. Cloudflare does not inject Vercel's `VERCEL_ENV`; the
+operator supplies this marker in the isolated Worker configuration. It is a
+local policy switch, not evidence of the Vercel deployment target. The
+separate MatPort readback remains required to verify project/team, deployment
+ID, `target: null`, and no aliases before invoking readiness.
 
 ## Isolated diagnostic pins
 
@@ -53,10 +59,15 @@ MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG=cyanautomations-projects
 ```
 
 Set `MATMETRICS_AUTH_FRONTEND_ORIGIN` on the isolated legacy Auth Worker to
-the exact immutable app Preview URL returned by Vercel readback. Do not use
-the project alias or `matmetrics-teal.vercel.app`. Keep the existing operator,
-account, Worker-origin, gate-mode, and expiry values in their current
-server-only locations. No token or account value belongs in these examples.
+the exact app Preview URL returned by Vercel readback, and set the isolated
+Worker's Wrangler `vars.VERCEL_ENV` to `"preview"` (the repository's rehearsal
+template includes this marker). With the Cloudflare dashboard, create the
+same non-secret variable only in the isolated legacy Worker environment. Do
+not add it to the production Worker. The marker does not replace MatPort's
+deployment metadata and empty-alias checks. Do not use a project alias or
+`matmetrics-teal.vercel.app`. Keep the existing operator, account,
+Worker-origin, gate-mode, and expiry values in their current server-only
+locations. No token or account value belongs in these examples.
 
 The app source pin for this fix starts at MatMetrics
 `bbfb83c701f75b34a26352bb1145e8bb313a4b45`. The public MatPort workflow and

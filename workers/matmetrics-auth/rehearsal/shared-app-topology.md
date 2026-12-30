@@ -27,7 +27,11 @@ For the named Vercel Preview frontend, also set both non-secret scope values
 `MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME` and
 `MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG` on the isolated Worker. Pin
 `MATMETRICS_AUTH_FRONTEND_ORIGIN` to that Preview deployment's immutable
-generated URL. Do not set these values on the production Worker. Details and
+generated URL, and set the Worker-only operator marker `VERCEL_ENV=preview`
+in its Wrangler `vars` or isolated Cloudflare environment. Cloudflare does
+not inject Vercel metadata; this marker does not prove the deployment target.
+Do not set these rehearsal values on the production Worker. MatPort's verified
+deployment readback and empty-alias check remain authoritative. Details and
 the matching Vercel-side checks are in the
 [Preview-origin contract](../../../docs/architecture/legacy-history-preview-origin.md).
 

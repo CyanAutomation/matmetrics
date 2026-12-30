@@ -1,8 +1,8 @@
 const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const deploymentLabels = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-// Match Vercel's immutable deployment hostname against explicitly configured
-// project and team slugs. Project aliases have no deployment label and fail.
+// Check candidate hostname shape against explicit project and team slugs.
+// This shape alone cannot distinguish an immutable deployment from every alias.
 export function isConfiguredMatMetricsPreviewOrigin(origin, env) {
   const project = env.MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME;
   const team = env.MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG;

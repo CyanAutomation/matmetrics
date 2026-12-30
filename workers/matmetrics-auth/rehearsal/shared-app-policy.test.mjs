@@ -67,6 +67,14 @@ test('legacy Auth Worker accepts the same explicitly configured MatPort Preview 
   };
   assert.equal(await allowSharedRequest(new Request(origin + '/api/auth/jwks'), previewEnv), true);
 
+  for (const value of [undefined, '', 'development', 'production']) {
+    const unmarkedEnv = { ...previewEnv };
+    if (value === undefined) delete unmarkedEnv.VERCEL_ENV;
+    else unmarkedEnv.VERCEL_ENV = value;
+    assert.equal(await allowSharedRequest(new Request(origin + '/api/auth/jwks'), unmarkedEnv), false,
+      `unexpectedly accepted configured Preview with VERCEL_ENV=${String(value)}`);
+  }
+
   for (const [frontend, overrides] of [
     [`https://${project}-app123-other-team.vercel.app`, {}],
     [`https://other-project-app123-${team}.vercel.app`, {}],

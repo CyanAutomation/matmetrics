@@ -8,6 +8,7 @@
   "preview_urls": false,
   "vars": {
     "ENVIRONMENT": "production",
+    "VERCEL_ENV": "preview",
     "MATMETRICS_AUTH_PUBLIC_URL": "https://matmetrics-teal.vercel.app",
     "MATMETRICS_AUTH_FRONTEND_ORIGIN": "https://matmetrics-teal.vercel.app",
     "MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME": "",

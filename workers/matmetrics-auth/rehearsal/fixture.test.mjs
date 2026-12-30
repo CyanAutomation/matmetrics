@@ -30,6 +30,7 @@ test('pins a distinct disposable D1, the test origin and RP ID, with preview URL
   });
   assert.equal(config.vars.MATMETRICS_AUTH_PUBLIC_URL, 'https://matmetrics-teal.vercel.app');
   assert.equal(config.vars.MATMETRICS_AUTH_FRONTEND_ORIGIN, 'https://matmetrics-teal.vercel.app');
+  assert.equal(config.vars.VERCEL_ENV, 'preview');
   assert.equal(config.vars.MATMETRICS_REHEARSAL_PREVIEW_PROJECT_NAME, '');
   assert.equal(config.vars.MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG, '');
   assert.equal(config.vars.MATMETRICS_AUTH_RP_ID, 'matmetrics-teal.vercel.app');
