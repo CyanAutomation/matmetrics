@@ -3,6 +3,7 @@
   "git": {
     "deploymentEnabled": {
       "codex/isolated-passkey-rehearsal-fixtures": false,
+      "fix/isolated-legacy-preview-guard": false,
       "codex/shared-d1-rehearsal-20261225": false
     }
   }
