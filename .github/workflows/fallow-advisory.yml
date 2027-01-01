@@ -28,6 +28,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - name: Check bundled package lock entries
+        run: npm run check:bundled-lockfile
       - run: npm ci --ignore-scripts
       - name: Test Fallow CI context and reporter
         run: npm run test:fallow-ci

@@ -26,6 +26,8 @@ jobs:
         with:
           node-version: 26
           cache: npm
+      - name: Check bundled package lock entries
+        run: npm run check:bundled-lockfile
       - name: Install dependencies
         run: npm ci
       - name: Build with Vercel production flags
@@ -51,6 +53,8 @@ jobs:
         with:
           node-version: 26
           cache: npm
+      - name: Check bundled package lock entries
+        run: npm run check:bundled-lockfile
       - name: Install full dependencies (includes devDependencies)
         run: npm ci
       - name: Verify pinned Keiko contract and generated client
@@ -122,6 +126,8 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             workers/matmetrics-auth/package-lock.json
+      - name: Check bundled package lock entries
+        run: npm run check:bundled-lockfile
       - name: Install shared repository dependencies
         run: npm ci
       - name: Install auth Worker dependencies
