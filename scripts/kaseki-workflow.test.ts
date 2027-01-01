@@ -8,6 +8,7 @@ import {
   verifyKasekiController,
   waitForKasekiRun,
 } from "./kaseki-workflow.ts";
+import { parseKasekiHealthActionPin } from "./kaseki-action-pin.ts";
 
 const baseUrl = "https://kaseki-tunnel.scheimann.xyz";
 const token = "test-token";
@@ -55,13 +56,55 @@ test("keeps both Kaseki workflows on main and uses a normal PR publish mode", ()
   }
 });
 
-test("pins the Kaseki health action to a commit in upstream main history", () => {
-  const action =
-    "CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@354650b0313c1dc1d847982a95881232420f35d8";
+test("pins the exact Kaseki health action to one shared full commit SHA", () => {
+  const pins = [dryWorkflow, docsWorkflow].map(parseKasekiHealthActionPin);
 
+  assert.match(pins[0]!, /^[0-9a-f]{40}$/);
+  assert.equal(pins[1], pins[0]);
   for (const workflow of [dryWorkflow, docsWorkflow]) {
-    assert.ok(workflow.includes(action));
+    assert.match(
+      workflow,
+      /uses: CyanAutomation\/kaseki-agent\/\.github\/actions\/verify-controller-health@[0-9a-f]{40}\n\s+with:\n\s+base-url: \$\{\{ vars\.KASEKI_BASE_URL \}\}/,
+    );
   }
+});
+
+test("rejects missing, mutable, truncated, malformed, or untrusted Kaseki action pins", () => {
+  const validSha = "a".repeat(40);
+  const workflow = (reference: string) =>
+    `steps:\n  - name: Verify controller health\n    uses: ${reference}\n    with:\n      base-url: \u0024{{ vars.KASEKI_BASE_URL }}\n`;
+  const validReference =
+    `CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@${validSha}`;
+
+  assert.equal(parseKasekiHealthActionPin(workflow(validReference)), validSha);
+  assert.throws(() => parseKasekiHealthActionPin("steps:\n  - run: echo ok\n"));
+  assert.throws(() =>
+    parseKasekiHealthActionPin(workflow(validReference.replace(`@${validSha}`, "@main"))),
+  );
+  assert.throws(() =>
+    parseKasekiHealthActionPin(workflow(validReference.replace(`@${validSha}`, "@deadbeef"))),
+  );
+  assert.throws(() =>
+    parseKasekiHealthActionPin(workflow(validReference.replace(`@${validSha}`, `@${"g".repeat(40)}`))),
+  );
+  assert.throws(() =>
+    parseKasekiHealthActionPin(
+      workflow(validReference.replace("CyanAutomation/kaseki-agent", "untrusted/kaseki-agent")),
+    ),
+  );
+  assert.throws(() =>
+    parseKasekiHealthActionPin(
+      workflow(validReference.replace("verify-controller-health", "other-action")),
+    ),
+  );
+  assert.equal(
+    parseKasekiHealthActionPin(
+      workflow(
+        `CyanAutomation/kaseki-agent/.github/actions/verify-controller-health@${"b".repeat(40)}`,
+      ),
+    ),
+    "b".repeat(40),
+  );
 });
 
 test("routes both Kaseki workflows through the shared API and poll helper", () => {
