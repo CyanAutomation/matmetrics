@@ -79,6 +79,7 @@ function isIsolatedLegacyPilot(environment: AuthOriginEnvironment): boolean {
   return hasLegacyPilotScope(environment) &&
     isRehearsalWorkerOrigin(environment.MATMETRICS_AUTH_PUBLIC_URL ?? '', ['legacy'], environment) &&
     isConfiguredMatMetricsPreviewOrigin(frontend, { ...environment }) &&
+    frontend !== '' &&
     new URL(frontend).hostname === environment.MATMETRICS_AUTH_RP_ID?.trim().toLowerCase();
 }
 

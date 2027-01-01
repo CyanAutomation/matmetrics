@@ -135,13 +135,22 @@ const pilotConfig = {
   MATMETRICS_REHEARSAL_PREVIEW_TEAM_SLUG: 'cyanautomations-projects',
   MATMETRICS_REHEARSAL_FAKE_EMAILS: 'true',
   MATPORT_ONE_ACCOUNT_GATE_MODE: 'pilot',
-  MATPORT_REHEARSAL_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
+  MATPORT_REHEARSAL_EXPIRES_AT: new Date(Date.now() + 25 * 60_000).toISOString(),
 };
 
 test('accepts only the scoped, expiring legacy Worker pilot origin', () => {
   const config = getTrustedAuthOriginConfiguration(pilotConfig);
   assert.equal(config.publicUrl, pilotConfig.MATMETRICS_AUTH_PUBLIC_URL);
   assert.deepEqual(config.trustedOrigins, [pilotConfig.MATMETRICS_AUTH_FRONTEND_ORIGIN]);
+});
+
+test('rejects missing or malformed pilot frontend origins without a URL parsing crash', () => {
+  for (const frontend of [undefined, '', '   ', 'not a URL']) {
+    assert.throws(
+      () => getTrustedAuthOriginConfiguration({ ...pilotConfig, MATMETRICS_AUTH_FRONTEND_ORIGIN: frontend }),
+      /ENVIRONMENT must be explicitly set/,
+    );
+  }
 });
 
 test('rejects incomplete, expired, excessive and mismatched pilot scopes', () => {
