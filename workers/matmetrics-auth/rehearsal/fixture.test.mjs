@@ -55,6 +55,7 @@ test('uses string rate-limit namespace IDs distinct from the stock Worker', asyn
 test('skips automatic Vercel deployment for the preparation branch', async () => {
   const config = JSON.parse(await readFile(new URL('../../../vercel.json', import.meta.url), 'utf8'));
   assert.equal(config.git.deploymentEnabled['codex/isolated-passkey-rehearsal-fixtures'], false);
+  assert.equal(config.git.deploymentEnabled['fix/isolated-legacy-preview-guard'], false);
 });
 
 test('keeps the stock Worker and Keiko endpoint outside the rehearsal fixture', async () => {
